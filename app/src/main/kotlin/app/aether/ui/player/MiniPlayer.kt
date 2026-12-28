@@ -2,13 +2,13 @@ package app.aether.ui.player
 
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
-import android.media.audiofx.Visualizer
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +22,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -43,7 +46,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -61,26 +66,29 @@ import app.aether.core.designsystem.glass.liquidTouch
 import app.aether.core.designsystem.glass.rememberLiquidState
 import app.aether.core.designsystem.motion.anchor
 import app.aether.core.designsystem.theme.Corners
+import app.aether.core.designsystem.theme.FluidSpring
+import app.aether.core.designsystem.theme.Motion
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.PlaybackState
 import app.aether.core.model.PlaybackStatus
 import app.aether.core.model.Track
+import app.aether.player.LiveLevels
+import app.aether.player.cast.CastController
 import app.aether.ui.LocalActions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 // Tuning for the song-change outward smoke burst
-private const val SONG_CHANGE_BURST_MS = 1950
+private const val SONG_CHANGE_BURST_MS = 1400
 
 /**
  * The song that's playing, wherever you are: a capsule of glass above the rooms. Tap or lift it to
@@ -128,6 +136,34 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             )
         }
     }
+
+    // Energy, all on springs: a sideways flick skips, the cover kicks, the new name slides in.
+    val scope = rememberCoroutineScope()
+    val drag = remember { Animatable(0f) }
+    val kick = remember { Animatable(0f) }
+    val arrive = remember { Animatable(1f) }
+    var from by remember { mutableFloatStateOf(1f) }
+    var seenId by remember { mutableStateOf(track.id) }
+    var seenPlaying by remember { mutableStateOf(state.isPlaying) }
+
+    LaunchedEffect(track.id) {
+        if (seenId == track.id) return@LaunchedEffect
+        seenId = track.id
+        if (face || reduceMotion) return@LaunchedEffect
+        arrive.snapTo(0f)
+        launch { kick.animateTo(0f, Motion.bouncy(), initialVelocity = 3.6f) }
+        arrive.animateTo(1f, Motion.bouncy())
+        from = 1f
+    }
+    LaunchedEffect(state.isPlaying) {
+        if (seenPlaying == state.isPlaying) return@LaunchedEffect
+        seenPlaying = state.isPlaying
+        if (!face && !reduceMotion) kick.animateTo(0f, Motion.bouncy(), initialVelocity = 2f)
+    }
+
+    // What the music is doing right now, 0 to 1: written by the smoke's clock, read while drawing.
+    val bass = remember { mutableFloatStateOf(0f) }
+    val loudness = remember { mutableFloatStateOf(0f) }
 
     // Internal smoke flare synced to the first phase of the outward burst
     val burstVal = burstProgress.value
@@ -179,6 +215,12 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             MiniPlayerSmokeLayer(
                 position = position,
                 durationMs = duration,
+                // Bit-perfect goes round the meter, and a TV plays elsewhere: nothing to read.
+                now = {
+                    if (state.bitPerfect || CastController.state.value.casting) null else actions.playback.positionNow()
+                },
+                bass = bass,
+                loudness = loudness,
                 playing = state.isPlaying,
                 burstSurge = burstSurge,
                 palette = smokePalette,
@@ -192,7 +234,42 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             Modifier
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 4.dp)
-                .align(Alignment.Center),
+                .align(Alignment.Center)
+                .then(
+                    if (face) Modifier else Modifier
+                        // Before the layer that moves it, so the finger is read from where the row rests.
+                        .pointerInput(Unit) {
+                            val tracker = VelocityTracker()
+                            var raw = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { tracker.resetTracking(); raw = drag.value },
+                                onDragEnd = {
+                                    val v = tracker.calculateVelocity().x
+                                    val landing = FluidSpring.project(raw, v)
+                                    if (abs(landing) > size.width * 0.3f) {
+                                        haptics.strong()
+                                        if (landing > 0) {
+                                            from = -1f
+                                            actions.playback.previous()
+                                        } else {
+                                            from = 1f
+                                            actions.playback.next()
+                                        }
+                                    }
+                                    scope.launch { drag.animateTo(0f, Motion.bouncy(), initialVelocity = v) }
+                                },
+                                onDragCancel = { scope.launch { drag.animateTo(0f, Motion.bouncy()) } },
+                            ) { change, dx ->
+                                change.consume()
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                raw += dx
+                                scope.launch { drag.snapTo(raw) }
+                            }
+                        }
+                        .graphicsLayer {
+                            translationX = FluidSpring.rubberBand(drag.value, size.width.coerceAtLeast(1f)) * 0.6f
+                        },
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (face) Spacer(Modifier.size(44.dp))
@@ -202,11 +279,23 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                 Modifier
                     .size(44.dp)
                     .anchor(actions.anchors, PillArtKey)
+                    .graphicsLayer {
+                        val k = 1f + kick.value + 0.09f * bass.floatValue
+                        scaleX = k
+                        scaleY = k
+                    }
                     .clip(Corners.Pill),
                 sizeHintPx = 160,
             )
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .graphicsLayer {
+                        translationX = (1f - arrive.value) * 32.dp.toPx() * from
+                        alpha = arrive.value.coerceIn(0f, 1f)
+                    },
+            ) {
                 app.aether.core.designsystem.component.MarkedLine(track.title, track.explicit, Type.TitleSmall)
                 Txt(
                     if (state.status == PlaybackStatus.ERROR) state.error ?: "" else track.artistLine,
@@ -277,9 +366,14 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                     },
                     start = Offset(0f, y),
                     end = Offset(endX, y),
-                    strokeWidth = 1.25.dp.toPx(),
+                    strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
+                if (!face) {
+                    // A lit head where the song has got to.
+                    drawCircle(smokePalette.primary.copy(alpha = 0.32f), (5f + 4f * bass.floatValue).dp.toPx(), Offset(endX, y))
+                    drawCircle(smokePalette.highlight, 2.dp.toPx(), Offset(endX, y))
+                }
             }
         }
     }
@@ -507,95 +601,6 @@ private fun DrawScope.drawSongChangeSmokeBurst(
     }
 }
 
-// ---------- Live Loudness & Bass Audio Probe ----------
-
-private class MiniAudioProbe {
-    @Volatile var liveBass: Float = 0f
-    @Volatile var liveLoudness: Float = 0f
-    @Volatile var lastLiveNanos: Long = 0L
-}
-
-@Composable
-private fun rememberMiniAudioProbe(active: Boolean): MiniAudioProbe {
-    val probe = remember { MiniAudioProbe() }
-
-    DisposableEffect(active) {
-        if (!active) return@DisposableEffect onDispose {}
-
-        val visualizer = runCatching {
-            Visualizer(0).apply {
-                enabled = false
-                val range = Visualizer.getCaptureSizeRange()
-                if (range.isNotEmpty()) {
-                    captureSize = range[0]
-                }
-                val captureRate = (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(1000)
-                setDataCaptureListener(
-                    object : Visualizer.OnDataCaptureListener {
-                        override fun onWaveFormDataCapture(
-                            visualizer: Visualizer?,
-                            waveform: ByteArray?,
-                            samplingRate: Int,
-                        ) {
-                            if (waveform == null || waveform.isEmpty()) return
-                            var sumSq = 0.0
-                            for (b in waveform) {
-                                val sample = ((b.toInt() and 0xFF) - 128) / 128.0
-                                sumSq += sample * sample
-                            }
-                            val rms = sqrt(sumSq / waveform.size).toFloat()
-                            val loudness = (rms * 3.1f).coerceIn(0f, 1f)
-                            probe.liveLoudness = loudness
-                            if (loudness > 0.008f) {
-                                probe.lastLiveNanos = System.nanoTime()
-                            }
-                        }
-
-                        override fun onFftDataCapture(
-                            visualizer: Visualizer?,
-                            fft: ByteArray?,
-                            samplingRate: Int,
-                        ) {
-                            if (fft == null || fft.size < 16) return
-                            val maxBin = min(7, fft.size / 2 - 1)
-                            var bassSum = 0f
-                            var count = 0
-                            for (k in 1..maxBin) {
-                                val re = fft[2 * k].toFloat()
-                                val im = fft[2 * k + 1].toFloat()
-                                val weight = if (k <= 3) 1.35f else 0.85f
-                                bassSum += hypot(re, im) * weight
-                                count++
-                            }
-                            if (count > 0) {
-                                val avgMag = bassSum / count
-                                val bass = ((avgMag - 6f) / 72f).coerceIn(0f, 1f)
-                                probe.liveBass = bass
-                                if (bass > 0.015f) {
-                                    probe.lastLiveNanos = System.nanoTime()
-                                }
-                            }
-                        }
-                    },
-                    captureRate,
-                    true,
-                    true,
-                )
-                enabled = true
-            }
-        }.getOrNull()
-
-        onDispose {
-            runCatching {
-                visualizer?.enabled = false
-                visualizer?.release()
-            }
-        }
-    }
-
-    return probe
-}
-
 // ---------- Compact In-Pill Hyper-Realistic Volumetric Smoke Shader ----------
 
 private const val MINI_VOLUMETRIC_SMOKE_AGSL = """
@@ -744,16 +749,24 @@ private fun MiniPlayerSmokeLayer(
     position: State<Long>,
     durationMs: Long,
     playing: Boolean,
+    now: () -> Long?,
+    bass: MutableFloatState,
+    loudness: MutableFloatState,
     burstSurge: Float,
     palette: CoverMiniSmokePalette,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceMotion.current
-    val probe = rememberMiniAudioProbe(active = playing && !reduce)
+    val readNow by rememberUpdatedState(now)
+
+    DisposableEffect(playing, reduce) {
+        val watch = if (playing && !reduce) LiveLevels.watch() else null
+        onDispose { watch?.close() }
+    }
 
     var smokeClock by remember { mutableFloatStateOf(0f) }
-    var smoothBass by remember { mutableFloatStateOf(0f) }
-    var smoothLoudness by remember { mutableFloatStateOf(0f) }
+    var smoothBass by bass
+    var smoothLoudness by loudness
 
     val smokeShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -780,27 +793,21 @@ private fun MiniPlayerSmokeLayer(
         }
 
         var last = withFrameNanos { it }
+        // The loudest recent bass, so a kick stands out in a quiet song as in a loud one.
+        var peak = 0.05f
         while (true) {
-            val now = withFrameNanos { it }
-            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            last = now
+            val frame = withFrameNanos { it }
+            val dt = ((frame - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            last = frame
 
-            val hasLiveAudio = (now - probe.lastLiveNanos) < 600_000_000L
-            val targetBass: Float
-            val targetLoudness: Float
-
-            if (hasLiveAudio) {
-                targetBass = probe.liveBass
-                targetLoudness = probe.liveLoudness
-            } else {
-                val sec = position.value / 1000f
-                val kickWave = ((sin(sec * 2f * PI.toFloat() * 1.95f) + 1f) * 0.5f).pow(4.2f)
-                val subWave = ((sin(sec * 2f * PI.toFloat() * 0.975f + 0.7f) + 1f) * 0.5f).pow(2.4f)
-                val phrase = 0.42f + 0.38f * ((sin(sec * 0.52f) + 1f) * 0.5f) +
-                    0.20f * ((sin(sec * 1.31f + 1.2f) + 1f) * 0.5f)
-                targetBass = (kickWave * 0.72f + subWave * 0.28f).coerceIn(0f, 1f)
-                targetLoudness = (phrase * 0.72f + kickWave * 0.28f).coerceIn(0.18f, 1f)
-            }
+            val at = readNow()
+            val low = if (at == null) -1f else LiveLevels.bass(at)
+            val level = if (at == null) -1f else LiveLevels.loudness(at)
+            // Nothing measured: the smoke rests rather than inventing a beat.
+            peak = max(max(low, peak - dt * 0.08f), 0.05f)
+            val punch = (low.coerceAtLeast(0f) / peak).coerceIn(0f, 1f)
+            val targetBass = punch * punch * punch
+            val targetLoudness = (level * 3.1f).coerceIn(0f, 1f)
 
             val bassLerp = if (targetBass > smoothBass) (dt * 18f) else (dt * 5.8f)
             val loudLerp = if (targetLoudness > smoothLoudness) (dt * 9f) else (dt * 3.8f)
