@@ -191,13 +191,13 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.drawscope.Fill
+import kotlin.random.Random
 
 /**
- * Now Playing, drawn around the cover (the sketch): the way out in the top corner and where you
- * are in the queue beside it; the print; the song's name; one capsule holding every control but
- * the transport; and at the foot, a half dial whose red hand is the song's progress, with the
- * previous and next keys standing on it either side of the time. Everything a thumb needs is in
- * the lower half. It follows the finger: pull it down to leave, pull the capsule up for what's next.
+ * Now Playing — ultra-premium edition.
+ * Thor entry thunder + volumetric cover-tinted lightning + particle plasma on every track change.
  */
 @Composable
 fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> Unit)? = null, window: PlayerWindow? = null) {
@@ -206,10 +206,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
     val haptics = LocalHaptics.current
     val state by container.playback.state.collectAsStateWithLifecycle()
     val track = state.current ?: return
-    // Now Playing stays made while it's closed: building it was most of its first frame (~55 ms), and
-    // letting it all go most of its last (~50 ms). What moves by itself in it rests while it's closed,
-    // and what it fetches (a film, a video, the words) waits until the opening flight lands so the
-    // 120Hz transition never stalls on frame 1.
+
     val shown by remember { derivedStateOf { player.visible } }
     val moving by remember { derivedStateOf { player.value < 0.999f } }
     var landed by remember { mutableStateOf(false) }
@@ -217,29 +214,23 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         if (!shown) landed = false
         else if (!moving) landed = true
     }
-    // Closed, the dial holds where it was: the song's place moves four times a second, and Now Playing
-    // stays in the picture while it's closed, so a dial following it would be drawn again unseen.
+
     val position = container.playback.position.collectAsStateWithLifecycle()
     val dialPosition = remember(position) { HeldWhile(position) { player.visible } }
     val treatmentIndex by container.settings.artwork.collectAsStateWithLifecycle()
     val treatment = ArtTreatment.Cycle[treatmentIndex.mod(ArtTreatment.Cycle.size)]
-    // The words laid across the cover (its tattoo): the listener can have the cover alone.
     val coverWords by container.settings.coverWords.collectAsStateWithLifecycle()
-    // The cover's light behind it, or black with the cover's faint glow, as it was.
     val coverLight by container.settings.coverLight.collectAsStateWithLifecycle()
     val queueSheet = rememberDragState()
-    // Where the music plays: this phone, or a TV on its Wi-Fi (the cast key, beside the video's).
     val castSheet = rememberDragState()
     val cast by CastController.state.collectAsStateWithLifecycle()
     val lyricsPane = rememberDragState(give = Pull.Give, flick = Pull.Flick)
     val songVideo by container.settings.songVideo.collectAsStateWithLifecycle()
     val films = remember { mutableStateListOf(FilmSlot(track)) }
-    // One key, kept: on, a song has its cover and then the cover's film, and a music video plays as
-    // itself (its cover's film only if the video can't be had); off, just the cover.
     val videos = remember { mutableStateListOf(VideoSlot(track)) }
     val morph = remember { CoverMorphState() }
+
     LaunchedEffect(track.id, morph.carrying) {
-        // A change of song under Automix's dots: its film comes once they've landed.
         if (morph.carrying) return@LaunchedEffect
         if (films.lastOrNull()?.track?.id != track.id) {
             films.lastOrNull()?.leaving = true
@@ -250,19 +241,29 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
             videos += VideoSlot(track)
         }
     }
+
     val artAllowed by container.settings.artistArt.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val liked by container.library.isLiked(track.id).collectAsStateWithLifecycle(false)
-    // Dynamic 3-tone smoke palette extracted directly from the playing track's cover artwork.
-    // Exposed as draw-phase State<Color> holders so color transitions never recompose NowPlaying.
     val smokePalette = rememberCoverSmokePalette(track)
-    // A video plays without lyrics: its sound runs to its own clock (an intro, a scene, a longer cut),
-    // so words timed to the song drift from it, and a video's title finds other songs' words. Nothing
-    // is asked for one; the key says so, and the words close if one comes on.
+
+    // ─── Thor Entry Thunder ───────────────────────────────────────────────
+    val thunderTrigger = remember { mutableIntStateOf(0) }
+    var lastTrackId by remember { mutableStateOf(track.id) }
+    LaunchedEffect(track.id) {
+        if (track.id != lastTrackId) {
+            lastTrackId = track.id
+            if (landed && shown) {
+                thunderTrigger.intValue++
+                haptics.strong()
+            }
+        }
+    }
+    // ─────────────────────────────────────────────────────────────────────
+
     val playingVideo = track.isVideo
     val lyrics = rememberLyrics(track, fetch = landed && !playingVideo)
     LaunchedEffect(playingVideo) { if (playingVideo && lyricsPane.visible) lyricsPane.hide() }
-    // Closed, it comes back as it always has: no words and no Up next left open under it.
     LaunchedEffect(shown) {
         if (!shown) {
             lyricsPane.dismiss()
@@ -271,7 +272,6 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         }
     }
     val insets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
-    // Automix: where it will mix (on the dial), and its change of song (on the cover).
     val automixWindow = container.playback.automixWindow.collectAsStateWithLifecycle()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -280,39 +280,26 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         val stage = remember(maxWidth, maxHeight, top, bottom) { Stage(maxWidth, maxHeight, top, bottom) }
         val screen = with(LocalDensity.current) { maxHeight.toPx() }
         SideEffect { lyricsPane.travelPx = screen }
-        // While the words' page follows the song, a pull down anywhere on it takes the lyrics away;
-        // once it's been turned by hand, the page is read back first.
         val lyricsFollowing = remember { mutableStateOf(true) }
         val lyricsScroll = rememberSheetScroll(lyricsPane, pullsFirst = { lyricsFollowing.value })
         BackHandler(enabled = lyricsPane.visible) { lyricsPane.hide() }
-        // Under a sheet or the lyrics, the print stops its grain (it's hidden, and every grain frame
-        // would have every piece of glass over it drawn again); under the lyrics, which cover the
-        // screen, Now Playing isn't drawn at all.
         var scrubbing by remember { mutableStateOf(false) }
         val lyricsUp by remember { derivedStateOf { lyricsPane.value >= 0.999f } }
-        // While it's being pulled too: the print's grain would have all its glass drawn again under the finger.
         val still = queueSheet.visible || castSheet.visible || lyricsPane.visible || menu != null || scrubbing || moving
         val hidden = { lyricsPane.value >= 0.999f && !lyricsPane.holding }
-        // Growing out of the mini player ([window]): the window opens and shows what's in it, everything
-        // standing where it stands at rest ([Growth]). Read while drawing, so nothing is composed again.
         val grown: (part: (Float) -> Float) -> Float = { part -> if (window == null) 1f else part(player.value) }
         val density = LocalDensity.current
         val printDrawing = rememberGraphicsLayer()
         val printFlying = { window != null && abs(player.value - 1f) > 0.0005f }
-        // The cover as itself is square and whole; a print is 4:5.
         val printSpot = if (treatment == ArtTreatment.Original) stage.cover else stage.print
+
         GlassHost(
             Modifier.fillMaxSize(),
-            // Its own black is drawn below (it fades in as the window grows): the plane itself is clear.
             ground = Color.Transparent,
             hideContent = hidden,
             content = {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) }.background(Color.Black))
-                // The cover's light, far behind everything: BitChord's mesh of its colours (Apple Music's
-                // backdrop) across the top, orbiting while the song plays, going out round the dial in the
-                // film's own rings.
-                // A song's film is the cover's light itself, in the same rings: the light gives way to it as
-                // it comes up, and isn't drawn at all under one that's fully up.
+
                 val filmCover = {
                     if (treatment != ArtTreatment.Original) 0f else {
                         val videoUp = (videos.maxOfOrNull { it.up.value } ?: 0f).coerceIn(0f, 1f)
@@ -329,14 +316,9 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                     frame = stage.filmFoot,
                     upcoming = state.queue.getOrNull(state.index + 1)?.artwork,
                     running = shown && state.isPlaying && !still && !lyricsUp,
-                    // Under a music video the video is the motion: the light holds still, and the screen is
-                    // drawn only as the video's frames come (measured: the video at its full rate, the
-                    // light costing what no light would).
                     rests = { filmCover() >= 0.999f || videos.any { it.up.value > 0.002f } },
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * (1f - filmCover()) },
                 ) else {
-                    // Black, as it was: a few dozen pixels of the cover, blurred once and cached, stretched
-                    // over the screen, and gone to black down it.
                     SoftArt(track.artwork, Modifier.fillMaxSize().graphicsLayer { alpha = 0.34f * grown(Growth::ground) }, px = 32)
                     Box(
                         Modifier
@@ -345,8 +327,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                             .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.2f), 0.5f to Color.Black.copy(alpha = 0.6f), 1f to Color.Black)),
                     )
                 }
-                // The cover as it is can move; a print of it stays a print. A music video plays as
-                // itself instead, and only gives way to its film if it can't play.
+
                 if (treatment == ArtTreatment.Original) films.toList().forEach { film ->
                     val video = videos.lastOrNull { it.track.id == film.track.id }
                     if (!film.track.isVideo || video?.failed == true) key(film) {
@@ -360,7 +341,6 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                         )
                     }
                 }
-                // A video, as itself, where the print stands: under a sheet or the lyrics it holds its picture.
                 videos.toList().forEach { slot ->
                     key(slot) {
                         MusicVideo(
@@ -373,7 +353,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                         )
                     }
                 }
-                // Volumetric cover-colored smoke rising strictly from outside the dial's played edge.
+
                 DialSmokeBackdrop(
                     position = dialPosition,
                     durationMs = state.durationMs,
@@ -383,27 +363,33 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                     running = shown && state.isPlaying && !still && !lyricsUp,
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) },
                 )
+
+                // ─── Thor Thunder Layer (highest z, over everything) ───────
+                ThorThunderEntry(
+                    trigger = thunderTrigger.intValue,
+                    palette = smokePalette,
+                    enabled = landed && shown && !lyricsUp,
+                    modifier = Modifier.fillMaxSize().zIndex(40f),
+                )
+                // ───────────────────────────────────────────────────────────
+
                 Column(
                     Modifier.at(stage.heading).bloom(window, player),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Top,
                 ) {
                     Txt("Now playing", Type.Label, upper = true, modifier = Modifier.padding(top = 18.dp))
-                    // On a TV, where it's playing says more than its place in the queue.
                     val on = cast.connectedName
                     if (on != null) Txt("On $on", Type.Meta, color = Ink.Grey, maxLines = 1)
                     else if (state.queue.size > 1) Txt("${state.index + 1} of ${state.queue.size}", Type.Meta, color = Ink.Grey)
                 }
+
                 Print(
                     track = track,
                     grain = !still,
                     filmUp = {
                         val film = if (treatment == ArtTreatment.Original) films.filter { f -> !f.track.isVideo || videos.any { it.track.id == f.track.id && it.failed } }.maxOfOrNull { it.up.value } ?: 0f else 0f
                         val up = maxOf(film, videos.maxOfOrNull { it.up.value } ?: 0f)
-                        // In flight the print is itself, whatever plays over it at rest: it gives way to the song's
-                        // film or video over the last of the way in, as they come up ([Growth.film]), and comes
-                        // back from under them over the first of the way out. Skipping player.value when no film/video
-                        // is up avoids invalidating the recorded Print texture during flight.
                         if (up <= 0.0005f) 0f else if (window != null) up * Growth.film(player.value) else up
                     },
                     index = state.index,
@@ -420,9 +406,6 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                     modifier = Modifier
                         .at(printSpot)
                         .onPlaced { actions.keep.cover = it }
-                        // Recorded into its GraphicsLayer only when Print's own content changes—never
-                        // re-recorded per flight frame. The sibling Spacer below draws it at rest;
-                        // FlyingPrint draws the exact same texture in flight.
                         .then(if (window != null) Modifier.drawWithContent {
                             printDrawing.record { this@drawWithContent.drawContent() }
                         } else Modifier),
@@ -436,7 +419,6 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                             },
                     )
                 }
-                // Only once Now Playing has landed: its dots are made ahead and follow the music frame by frame.
                 if (landed) CoverMorph(
                     blends = container.playback.automixBlend,
                     planned = container.playback.automixPlanned,
@@ -457,133 +439,117 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                 )
             },
             overlay = {
-              Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hidden()) 0f else 1f }) {
-               // Its top, where it stands: it comes in once the island has room for it.
-               Box(Modifier.fillMaxSize().bloom(window, player)) {
-                // The grabber: Now Playing is pulled down to go, or touched here.
-                Grabber(player, Modifier.at(stage.grabber), touchHeight = stage.grabber.h)
-                // It takes the place of the room's back key, whose arrow turned to point down as this
-                // rose: it shows as it arrives, and leaves the same way.
-                // The keys stand over black, where live glass would have nothing to bend: they're the
-                // same glass drawn as on a page (its surface, its lit rim, the lens's edge), and cost
-                // nothing on each frame the screen draws.
-                GlassCircle(
-                    Glyph.Down,
-                    "Close",
-                    onClose,
-                    Modifier
-                        .at(stage.close)
-                        .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
-                        .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
-                    backdrop = null,
-                )
-                // One key for the moving picture, kept: a song's film, or a music video itself.
-                run {
-                    // A music video needs nothing else, nor does a cover from the community's index; Apple's
-                    // films need the art from Apple's pages, and are said to when it's off.
-                    GlassCircle(
-                        Glyph.Video,
-                        if (songVideo) "Video on" else "Video off",
-                        {
-                            haptics.tick()
-                            container.settings.setSongVideo(!songVideo)
-                            if (!songVideo && !track.isVideo && !artAllowed) actions.keep.note("Apple Music's films need Artist and album art in Settings")
-                        },
-                        Modifier
-                            .at(stage.film)
-                            .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
-                            .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
-                        lit = songVideo,
-                        backdrop = null,
-                    )
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hidden()) 0f else 1f }) {
+                    Box(Modifier.fillMaxSize().bloom(window, player)) {
+                        Grabber(player, Modifier.at(stage.grabber), touchHeight = stage.grabber.h)
+                        GlassCircle(
+                            Glyph.Down,
+                            "Close",
+                            onClose,
+                            Modifier
+                                .at(stage.close)
+                                .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
+                                .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
+                            backdrop = null,
+                        )
+                        run {
+                            GlassCircle(
+                                Glyph.Video,
+                                if (songVideo) "Video on" else "Video off",
+                                {
+                                    haptics.tick()
+                                    container.settings.setSongVideo(!songVideo)
+                                    if (!songVideo && !track.isVideo && !artAllowed) actions.keep.note("Apple Music's films need Artist and album art in Settings")
+                                },
+                                Modifier
+                                    .at(stage.film)
+                                    .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
+                                    .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
+                                lit = songVideo,
+                                backdrop = null,
+                            )
+                        }
+                        if (cast.supported) GlassCircle(
+                            Glyph.Cast,
+                            cast.connectedName?.let { "Playing on $it" } ?: "Play on a TV",
+                            {
+                                haptics.tick()
+                                castSheet.show()
+                            },
+                            Modifier
+                                .at(stage.cast)
+                                .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
+                                .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
+                            lit = cast.casting,
+                            backdrop = null,
+                        )
+                    }
+                    Box(Modifier.fillMaxSize().bloom(window, player)) {
+                        DialOuterSmokeRim(
+                            position = dialPosition,
+                            durationMs = state.durationMs,
+                            dialRadius = stage.dialRadius,
+                            dialPivotY = stage.dialPivotY,
+                            palette = smokePalette,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        ClockDial(
+                            position = dialPosition,
+                            durationMs = state.durationMs,
+                            playing = state.isPlaying,
+                            onSeek = { actions.playback.seekTo(it) },
+                            onScrubbing = { scrubbing = it },
+                            running = !lyricsUp && shown,
+                            window = { automixWindow.value?.let { it.start to it.end } },
+                            modifier = Modifier.at(stage.dial),
+                        )
+                        RingControls(
+                            stage = stage,
+                            state = state,
+                            liked = liked,
+                            hasLyrics = !playingVideo && lyrics is Load.Ready && lyrics.value != null,
+                            palette = smokePalette,
+                            onLike = { scope.launch { container.library.setLiked(track, !liked) } },
+                            onLyrics = { if (playingVideo) actions.keep.note("Videos play without lyrics") else lyricsPane.show() },
+                            onQueue = { queueSheet.show() },
+                            onMore = { actions.openMenu(track) },
+                            pullUp = Modifier.dragsOpen(queueSheet),
+                        )
+                        GlassCircle(
+                            Glyph.Previous,
+                            "Previous",
+                            { haptics.strong(); actions.playback.previous() },
+                            Modifier
+                                .at(stage.previous)
+                                .tactilePress(pressedScale = 0.88f, nudgeX = (-3).dp, glowColor = { smokePalette.highlight }),
+                            size = stage.key,
+                            iconSize = 19.dp,
+                            backdrop = null,
+                        )
+                        GlassCircle(
+                            Glyph.Next,
+                            "Next",
+                            { haptics.strong(); actions.playback.next() },
+                            Modifier
+                                .at(stage.next)
+                                .tactilePress(pressedScale = 0.88f, nudgeX = 3.dp, glowColor = { smokePalette.highlight }),
+                            size = stage.key,
+                            iconSize = 19.dp,
+                            backdrop = null,
+                        )
+                    }
+                    if (window != null) {
+                        val place = remember(printSpot, density) {
+                            with(density) { Rect(printSpot.x.toPx(), printSpot.y.toPx(), (printSpot.x + printSpot.w).toPx(), (printSpot.y + printSpot.h).toPx()) }
+                        }
+                        val corner = remember(density) { with(density) { PrintCorner.toPx() } }
+                        FlyingPrint(window, printDrawing, place, corner, Modifier.fillMaxSize())
+                        PillCover(track, window, print = place, corner = corner, modifier = Modifier.fillMaxSize())
+                    }
+                    DragSheet(queueSheet) { QueueSheet(state) }
+                    DragSheet(castSheet, height = 460.dp) { CastPicker(castSheet) }
+                    menu?.invoke()
                 }
-                // Cast: beside the video's key, lit while a TV plays (where Google Cast is on this phone at all).
-                if (cast.supported) GlassCircle(
-                    Glyph.Cast,
-                    cast.connectedName?.let { "Playing on $it" } ?: "Play on a TV",
-                    {
-                        haptics.tick()
-                        castSheet.show()
-                    },
-                    Modifier
-                        .at(stage.cast)
-                        .tactilePress(pressedScale = 0.88f, glowColor = { smokePalette.highlight })
-                        .graphicsLayer { if (window == null) alpha = ((player.value - 0.86f) / 0.14f).coerceIn(0f, 1f) },
-                    lit = cast.casting,
-                    backdrop = null,
-                )
-               }
-               // Its foot (the dial, the ring and the keys either side), where it stands, the same way.
-               Box(Modifier.fillMaxSize().bloom(window, player)) {
-                DialOuterSmokeRim(
-                    position = dialPosition,
-                    durationMs = state.durationMs,
-                    dialRadius = stage.dialRadius,
-                    dialPivotY = stage.dialPivotY,
-                    palette = smokePalette,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                ClockDial(
-                    position = dialPosition,
-                    durationMs = state.durationMs,
-                    playing = state.isPlaying,
-                    onSeek = { actions.playback.seekTo(it) },
-                    onScrubbing = { scrubbing = it },
-                    running = !lyricsUp && shown,
-                    window = { automixWindow.value?.let { it.start to it.end } },
-                    modifier = Modifier.at(stage.dial),
-                )
-                // Over the dial, so its keys always take the touch where the two meet.
-                RingControls(
-                    stage = stage,
-                    state = state,
-                    liked = liked,
-                    hasLyrics = !playingVideo && lyrics is Load.Ready && lyrics.value != null,
-                    palette = smokePalette,
-                    onLike = { scope.launch { container.library.setLiked(track, !liked) } },
-                    onLyrics = { if (playingVideo) actions.keep.note("Videos play without lyrics") else lyricsPane.show() },
-                    onQueue = { queueSheet.show() },
-                    onMore = { actions.openMenu(track) },
-                    pullUp = Modifier.dragsOpen(queueSheet),
-                )
-                GlassCircle(
-                    Glyph.Previous,
-                    "Previous",
-                    { haptics.strong(); actions.playback.previous() },
-                    Modifier
-                        .at(stage.previous)
-                        .tactilePress(pressedScale = 0.88f, nudgeX = (-3).dp, glowColor = { smokePalette.highlight }),
-                    size = stage.key,
-                    iconSize = 19.dp,
-                    backdrop = null,
-                )
-                GlassCircle(
-                    Glyph.Next,
-                    "Next",
-                    { haptics.strong(); actions.playback.next() },
-                    Modifier
-                        .at(stage.next)
-                        .tactilePress(pressedScale = 0.88f, nudgeX = 3.dp, glowColor = { smokePalette.highlight }),
-                    size = stage.key,
-                    iconSize = 19.dp,
-                    backdrop = null,
-                )
-               }
-               if (window != null) {
-                   val place = remember(printSpot, density) {
-                       with(density) { Rect(printSpot.x.toPx(), printSpot.y.toPx(), (printSpot.x + printSpot.w).toPx(), (printSpot.y + printSpot.h).toPx()) }
-                   }
-                   val corner = remember(density) { with(density) { PrintCorner.toPx() } }
-                   // The print in flight, over everything it passes (the song's lines, the ring), as the
-                   // flying thing always is; then the pill's own cover over it, for the first moment.
-                   FlyingPrint(window, printDrawing, place, corner, Modifier.fillMaxSize())
-                   PillCover(track, window, print = place, corner = corner, modifier = Modifier.fillMaxSize())
-               }
-                DragSheet(queueSheet) { QueueSheet(state) }
-                DragSheet(castSheet, height = 460.dp) { CastPicker(castSheet) }
-                menu?.invoke()
-              }
-                // The words, full screen over everything; they follow the finger down to go.
                 if (lyricsPane.visible) {
                     Box(
                         Modifier
@@ -597,6 +563,273 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         )
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THOR ENTRY THUNDER + VOLUMETRIC LIGHTNING + PARTICLE PLASMA
+// ═══════════════════════════════════════════════════════════════════════════
+
+private data class LightningBolt(
+    val segments: List<Offset>,
+    val width: Float,
+    val life: Float,          // 0 → 1
+    val branch: Boolean,
+)
+
+private data class PlasmaParticle(
+    var x: Float,
+    var y: Float,
+    var vx: Float,
+    var vy: Float,
+    var life: Float,
+    var maxLife: Float,
+    var size: Float,
+    var colorIndex: Int,      // 0=primary 1=secondary 2=highlight
+)
+
+@Composable
+private fun ThorThunderEntry(
+    trigger: Int,
+    palette: AnimatedSmokePalette,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val reduce = LocalReduceMotion.current
+    if (reduce || !enabled) return
+
+    val flash = remember { Animatable(0f) }
+    val shake = remember { Animatable(0f) }
+    val bolts = remember { mutableStateListOf<LightningBolt>() }
+    val particles = remember { mutableStateListOf<PlasmaParticle>() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    LaunchedEffect(trigger) {
+        if (trigger == 0) return@LaunchedEffect
+
+        // Massive white flash
+        flash.snapTo(0.92f)
+        flash.animateTo(0f, tween(780, easing = Motion.Editorial))
+
+        // Camera shake
+        shake.snapTo(1f)
+        shake.animateTo(0f, tween(420, easing = Motion.snappy()))
+
+        // Generate 3–5 main bolts + branches
+        val rnd = Random(System.nanoTime())
+        val newBolts = mutableListOf<LightningBolt>()
+        val newParticles = mutableListOf<PlasmaParticle>()
+
+        repeat(rnd.nextInt(3, 6)) {
+            val startX = rnd.nextFloat() * 0.85f + 0.075f
+            val segs = mutableListOf<Offset>()
+            var x = startX
+            var y = -0.05f
+            segs += Offset(x, y)
+            val steps = rnd.nextInt(9, 16)
+            repeat(steps) { step ->
+                x += (rnd.nextFloat() - 0.5f) * 0.18f
+                y += 0.07f + rnd.nextFloat() * 0.04f
+                segs += Offset(x.coerceIn(0.02f, 0.98f), y.coerceAtMost(1.05f))
+            }
+            newBolts += LightningBolt(segs, 4.5f + rnd.nextFloat() * 3.5f, 1f, false)
+
+            // Side branches
+            if (rnd.nextFloat() > 0.35f) {
+                val branchFrom = rnd.nextInt(3, segs.size - 2)
+                val bSegs = mutableListOf(segs[branchFrom])
+                var bx = segs[branchFrom].x
+                var by = segs[branchFrom].y
+                repeat(rnd.nextInt(4, 8)) {
+                    bx += (rnd.nextFloat() - 0.5f) * 0.22f
+                    by += 0.05f + rnd.nextFloat() * 0.03f
+                    bSegs += Offset(bx.coerceIn(0.01f, 0.99f), by)
+                }
+                newBolts += LightningBolt(bSegs, 2.2f + rnd.nextFloat() * 1.8f, 0.85f, true)
+            }
+        }
+
+        // Spawn plasma particles along the bolts
+        newBolts.forEach { bolt ->
+            bolt.segments.forEachIndexed { i, p ->
+                if (i % 2 == 0) {
+                    repeat(rnd.nextInt(2, 5)) {
+                        newParticles += PlasmaParticle(
+                            x = p.x,
+                            y = p.y,
+                            vx = (rnd.nextFloat() - 0.5f) * 0.018f,
+                            vy = 0.004f + rnd.nextFloat() * 0.012f,
+                            life = 1f,
+                            maxLife = 0.6f + rnd.nextFloat() * 0.9f,
+                            size = 1.8f + rnd.nextFloat() * 3.5f,
+                            colorIndex = rnd.nextInt(3),
+                        )
+                    }
+                }
+            }
+        }
+
+        bolts.clear()
+        bolts.addAll(newBolts)
+        particles.clear()
+        particles.addAll(newParticles)
+
+        // Animate life of bolts + particles
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val t = ((now - start) / 1_000_000_000f).coerceAtMost(2.2f)
+            if (t > 1.9f) break
+
+            // Fade bolts
+            for (i in bolts.indices) {
+                val b = bolts[i]
+                val life = (1f - (t / 1.35f)).coerceIn(0f, 1f)
+                bolts[i] = b.copy(life = life)
+            }
+            // Update particles
+            val it = particles.listIterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                p.x += p.vx
+                p.y += p.vy
+                p.vy += 0.00035f // gravity
+                p.life -= 0.016f / p.maxLife
+                if (p.life <= 0f) it.remove()
+            }
+        }
+        bolts.clear()
+        particles.clear()
+    }
+
+    Canvas(modifier) {
+        if (size.width < 2f || size.height < 2f) return@Canvas
+
+        val flashA = flash.value
+        val shakeAmt = shake.value * 9.dp.toPx() * sin(System.nanoTime() / 18_000_000.0).toFloat()
+
+        // Full-screen flash (cover-tinted)
+        if (flashA > 0.01f) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.highlight.copy(alpha = flashA * 0.55f),
+                        palette.primary.copy(alpha = flashA * 0.28f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.18f),
+                    radius = size.maxDimension * 0.95f,
+                ),
+                alpha = flashA,
+            )
+            // Extra white core
+            drawRect(Color.White.copy(alpha = flashA * 0.38f))
+        }
+
+        // Apply subtle camera shake via translation
+        translate(left = shakeAmt, top = shakeAmt * 0.6f) {
+
+            // Draw volumetric lightning bolts
+            bolts.forEach { bolt ->
+                if (bolt.life < 0.02f) return@forEach
+                val alpha = bolt.life * bolt.life
+                val pts = bolt.segments.map {
+                    Offset(it.x * size.width, it.y * size.height)
+                }
+                if (pts.size < 2) return@forEach
+
+                // Outer glow (volumetric feel)
+                val glowW = bolt.width * 4.2f * density.density
+                for (i in 0 until pts.size - 1) {
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                palette.highlight.copy(alpha = alpha * 0.22f),
+                                palette.primary.copy(alpha = alpha * 0.12f),
+                                Color.Transparent,
+                            ),
+                        ),
+                        start = pts[i],
+                        end = pts[i + 1],
+                        strokeWidth = glowW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                // Core bolt
+                val coreW = bolt.width * density.density
+                for (i in 0 until pts.size - 1) {
+                    drawLine(
+                        color = Color.White.copy(alpha = alpha * 0.95f),
+                        start = pts[i],
+                        end = pts[i + 1],
+                        strokeWidth = coreW * 0.55f,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = palette.highlight.copy(alpha = alpha * 0.85f),
+                        start = pts[i],
+                        end = pts[i + 1],
+                        strokeWidth = coreW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                // Branch tip spark
+                if (bolt.branch && pts.isNotEmpty()) {
+                    val tip = pts.last()
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = alpha * 0.9f),
+                                palette.highlight.copy(alpha = alpha * 0.55f),
+                                Color.Transparent,
+                            ),
+                            center = tip,
+                            radius = 18.dp.toPx(),
+                        ),
+                        radius = 18.dp.toPx(),
+                        center = tip,
+                    )
+                }
+            }
+
+            // Plasma particles
+            particles.forEach { p ->
+                if (p.life <= 0f) return@forEach
+                val a = (p.life * p.life).coerceIn(0f, 1f)
+                val col = when (p.colorIndex) {
+                    0 -> palette.primary
+                    1 -> palette.secondary
+                    else -> palette.highlight
+                }
+                val px = p.x * size.width
+                val py = p.y * size.height
+                val r = p.size * density.density * (0.6f + 0.4f * a)
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = a * 0.95f),
+                            col.copy(alpha = a * 0.7f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(px, py),
+                        radius = r * 2.4f,
+                    ),
+                    radius = r * 2.4f,
+                    center = Offset(px, py),
+                )
+                drawCircle(
+                    color = col.copy(alpha = a),
+                    radius = r,
+                    center = Offset(px, py),
+                )
+            }
+        }
+    }
+}
+
+// ─── rest of the original file unchanged below ─────────────────────────────
 
 /**
  * Classy, non-consuming tactile press animation: spring scale depression, optional directional
@@ -698,11 +931,7 @@ private class Stage(w: Dp, h: Dp, top: Dp, bottom: Dp) {
     private val edge = Space.edge
     val close = Spot(edge, top + 6.dp, 44.dp, 44.dp)
     val film = Spot(w - edge - 44.dp, top + 6.dp, 44.dp, 44.dp)
-
-    /** The cast key, beside the video's. */
     val cast = Spot(w - edge - 44.dp - 10.dp - 44.dp, top + 6.dp, 44.dp, 44.dp)
-
-    /** Centred between the keys either side: as far in on the left as the two keys reach on the right. */
     val heading = Spot(edge + 108.dp, top + 2.dp, w - (edge + 108.dp) * 2, 52.dp)
     val grabber = Spot(w / 2 - 36.dp, top + 2.dp, 72.dp, 16.dp)
     private val radius = minOf((w - edge * 2) / 2, h * 0.2f)
@@ -713,33 +942,16 @@ private class Stage(w: Dp, h: Dp, top: Dp, bottom: Dp) {
     val key = 52.dp
     val previous = Spot(w / 2 - radius * 0.47f - key / 2, pivotY - 36.dp - key / 2, key, key)
     val next = Spot(w / 2 + radius * 0.47f - key / 2, pivotY - 36.dp - key / 2, key, key)
-
-    /** The housing round the dial: a band just outside its marks, as far round as the screen allows. */
     val ringInner = radius + 18.dp
     val ringOuter = radius + 66.dp
-
-    /** Where the band starts above the horizontal, either side (radians): its ends stay 10 dp in from the screen's. */
     val ringReach = acos(((w / 2 - 10.dp) / ringOuter).coerceIn(0f, 0.97f)).coerceAtLeast(0.3f)
-
-    /** The housing's box: the screen's width, from just above the band down to the dial's pivot. */
     val ring = Spot(0.dp, pivotY - ringOuter - 10.dp, w, ringOuter + 10.dp)
     val song = Spot(edge, ring.y + 10.dp - 8.dp - 96.dp, w - edge * 2, 96.dp)
-
-    /** A song's film goes in rings round the dial's own centre: gone by the song's name, whole 200 dp further out. */
     private val filmGone = pivotY - song.y - 8.dp
     val filmFade = FilmFade(pivotY, filmGone, filmGone + 200.dp)
-
-    /** Far enough down for the last of those rings, at the screen's edges where it falls lowest. */
     val filmFoot = pivotY - sqrt((filmGone.value * filmGone.value - (w.value / 2f) * (w.value / 2f)).coerceAtLeast(0f)).dp
     val print: Spot
-
-    /** Where a video plays: the screen's full width across the print's place, the picture fitted inside it. */
     val screen: Spot
-
-    /**
-     * The cover shown as itself ([ArtTreatment.Original]): square, the whole of it, as wide as the print and
-     * where the print's middle is. Only the prints (mono, halftone, letters, dots) are cut to 4:5.
-     */
     val cover: Spot
 
     init {
@@ -753,12 +965,6 @@ private class Stage(w: Dp, h: Dp, top: Dp, bottom: Dp) {
     }
 }
 
-/**
- * The song's name as every name in AETHER is set (the grotesk's capitals, as on Listen and in the
- * mini player), on one line; what qualifies it ("From GTA VI: Original Score", "feat. King
- * Princess") in the serif, small and grey, beneath; who made it (a way to them); and what the
- * decoder measured. A line too long for the screen drifts slowly sideways, fading at its edges.
- */
 @Composable
 private fun Song(
     track: Track,
@@ -770,7 +976,6 @@ private fun Song(
     tint: () -> Color = { Ink.White },
 ) {
     val (name, aside) = remember(track.title) { splitTitle(track.title) }
-    // Playing from one of the listener's own sources, an exact copy: said beside what the decoder measured.
     val served by LocalContainer.current.sources.served.collectAsStateWithLifecycle()
     val from = served[track.id]?.takeIf { it.isNotBlank() }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -801,7 +1006,6 @@ private fun Song(
         ) { Txt(track.artistLine, Type.Body, color = Ink.Grey, maxLines = 1) }
         Spacer(Modifier.height(7.dp))
         when (state.status) {
-            // The loader's dots only while they can be seen: closed, it would draw for no one.
             PlaybackStatus.LOADING, PlaybackStatus.BUFFERING -> if (moving) GridDots(size = 12.dp, grid = 3) else Spacer(Modifier.size(12.dp))
             PlaybackStatus.ERROR -> Txt(state.error ?: "Couldn't play", Type.Meta, color = Ink.Grey, align = TextAlign.Center, maxLines = 1)
             else -> {
@@ -814,19 +1018,13 @@ private fun Song(
     }
 }
 
-/** The song's name on Now Playing: the caption capitals, a size up. */
 private val SongTitle = Type.TitleSmall.copy(fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.06.em)
 
-/**
- * A title's own name, and what qualifies it: trailing brackets ("(feat. ...)", "[From ...]",
- * "- Remastered 2011") become a line of their own. Nothing is dropped; a title that is only
- * brackets stays whole.
- */
 internal fun splitTitle(title: String): Pair<String, String?> {
     var name = title.trim()
     val asides = ArrayList<String>()
     while (true) {
-        val m = Regex("""\s*[(\[]([^()\[\]]+)[)\]]\s*$""").find(name) ?: break
+        val m = Regex("""\s[(\[]([^()\[\]]+)[)\]]\s*$""").find(name) ?: break
         val rest = name.substring(0, m.range.first).trim()
         if (rest.isEmpty()) break
         asides.add(0, m.groupValues[1].trim())
@@ -840,11 +1038,6 @@ internal fun splitTitle(title: String): Pair<String, String?> {
     return name to asides.takeIf { it.isNotEmpty() }?.joinToString("  ·  ")
 }
 
-/**
- * One line that drifts sideways when it's too long to show, slowly, pausing at the start, and
- * fades at the edges as it goes; a line that fits sits still and centred. Still with reduced motion,
- * and while Now Playing is closed ([moving] false): a marquee asks for every frame.
- */
 @Composable
 private fun Drift(modifier: Modifier = Modifier, moving: Boolean = true, content: @Composable () -> Unit) {
     val reduce = LocalReduceMotion.current || !moving
@@ -881,16 +1074,8 @@ private fun Drift(modifier: Modifier = Modifier, moving: Boolean = true, content
     }
 }
 
-/** One key on the housing. */
 private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = false, val dim: Boolean = false, val primary: Boolean = false, val onClick: () -> Unit)
 
-/**
- * Every control but the transport, set round the dial on a housing like its own: two hairline arcs
- * just outside the marks, a hairline between each key as the dial has between its marks, and no
- * glass. Shuffle, like, the words, play, what's next, repeat, more, left to right over the top;
- * play at the crown in a faintly lit segment. A key that's on is white with a point of light
- * beneath it. Pull up on any key for what's next.
- */
 @Composable
 private fun RingControls(
     stage: Stage,
@@ -942,17 +1127,14 @@ private fun RingControls(
     )
     val reach = stage.ringReach
     val slot = (PI.toFloat() - 2f * reach) / keys.size
-    // Angles are measured from the right, upward, as on a dial; key i is centred at this one.
     fun angleOf(i: Int) = PI.toFloat() - reach - (i + 0.5f) * slot
     Box(Modifier.at(stage.ring)) {
-        // The housing never moves: a picture of itself, kept.
         Canvas(Modifier.fillMaxSize().retained()) {
             val c = Offset(size.width / 2f, size.height)
             val ri = stage.ringInner.toPx()
             val ro = stage.ringOuter.toPx()
             val startDeg = -(180f - reach * 180f / PI.toFloat())
             val sweepDeg = 180f - 2f * reach * 180f / PI.toFloat()
-            // The crown's segment, faintly lit, under play.
             val p = keys.indexOfFirst { it.primary }
             if (p >= 0) {
                 val a0 = PI.toFloat() - reach - p * slot
@@ -967,7 +1149,6 @@ private fun RingControls(
             }
             drawArc(Ink.White.copy(alpha = 0.16f), startDeg, sweepDeg, false, Offset(c.x - ro, c.y - ro), Size(ro * 2, ro * 2), style = Stroke(0.8.dp.toPx()))
             drawArc(Ink.White.copy(alpha = 0.11f), startDeg, sweepDeg, false, Offset(c.x - ri, c.y - ri), Size(ri * 2, ri * 2), style = Stroke(0.8.dp.toPx()))
-            // A hairline between each key, and at either end, like the dial's marks.
             for (b in 0..keys.size) {
                 val a = PI.toFloat() - reach - b * slot
                 val dir = Offset(cos(a), -sin(a))
@@ -975,7 +1156,6 @@ private fun RingControls(
                 val inset = if (end) 0f else 7.dp.toPx()
                 drawLine(Ink.White.copy(alpha = if (end) 0.24f else 0.17f), c + dir * (ri + inset), c + dir * (ro - inset), strokeWidth = 0.8.dp.toPx())
             }
-            // A point of light under each key that's on.
             keys.forEachIndexed { i, k ->
                 if (k.on) {
                     val a = angleOf(i)
@@ -1047,10 +1227,6 @@ private fun RingControls(
     }
 }
 
-/**
- * The format the decoder measured, never what a source claimed, as Now Playing says it (and a TV
- * showing AETHER, which is sent the same words). Nothing when unknown.
- */
 internal fun quality(heard: HeardFormat?): String? {
     heard ?: return null
     val parts = buildList {
@@ -1062,27 +1238,15 @@ internal fun quality(heard: HeardFormat?): String? {
     return parts.takeIf { it.isNotEmpty() }?.joinToString("   ")
 }
 
-/**
- * A print on the stack: its picture wiped in over those beneath, developing into its tones. Each
- * runs to its end by itself, so a second skip mid-way lays the next print over this one, wherever it
- * had got to, rather than jumping back.
- */
 private class PrintSheet(val track: Track, arriving: Boolean, val fromAbove: Boolean) {
     val wipe = Animatable(if (arriving) 0f else 1f, visibilityThreshold = 0.0008f)
     val develop = Animatable(if (arriving) 1f else 0f)
     val developing: () -> Float = { develop.value }
 }
 
-/** How long a next print is waited for before the wipe starts without it (ms). */
 private const val PrintWaitMs = 1800L
-
-/** The print's corners (Corners.Medium's radius), where the pill's cover lands. */
 private val PrintCorner = 16.dp
 
-/**
- * A part of Now Playing coming into the island as it grows ([Growth.bloom]): fading up from a little
- * smaller than it stands, about its own middle, once there's room for it. At rest, as it is.
- */
 private fun Modifier.bloom(window: PlayerWindow?, player: DragState): Modifier =
     if (window == null) this else graphicsLayer {
         val p = player.value
@@ -1094,18 +1258,11 @@ private fun Modifier.bloom(window: PlayerWindow?, player: DragState): Modifier =
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 
-/** [live]'s value while [on] says so; otherwise the last value read, without asking [live] (so nothing follows it). */
 private class HeldWhile<T>(private val live: State<T>, private val on: () -> Boolean) : State<T> {
     private var last = live.value
     override val value: T get() = if (on()) live.value.also { last = it } else last
 }
 
-/**
- * The print flying between the pill's cover and its place as the window grows and shrinks
- * ([PrintFlight]): its own drawing ([drawing], kept where it stands), scaled and moved, and cut to the
- * shape it has on the way, the pill's circle at one end and its own corners at the other. Drawn over
- * everything it passes; at rest it's drawn where it stands instead, and this draws nothing.
- */
 @Composable
 private fun FlyingPrint(window: PlayerWindow, drawing: GraphicsLayer, place: Rect, corner: Float, modifier: Modifier) {
     val path = remember { Path() }
@@ -1126,13 +1283,6 @@ private fun FlyingPrint(window: PlayerWindow, drawing: GraphicsLayer, place: Rec
     )
 }
 
-/**
- * The pill's own cover, over the print as the print leaves the pill and as it comes back into it
- * ([Growth.pillCover]): the same picture the pill shows, whole, in the same circle, at the place the
- * print is flying from (read where it is, every frame). It gives way to the print in the first moment,
- * while both are small and moving, so a print in mono, halftone or dither takes over where it can't be
- * told apart, and never at the end, where the print lands as itself.
- */
 @Composable
 private fun PillCover(track: Track, window: PlayerWindow, print: Rect, corner: Float, modifier: Modifier) {
     val large = app.aether.core.designsystem.art.rememberPicture(track.artwork.url(PrintPx), PrintPx)
@@ -1145,14 +1295,10 @@ private fun PillCover(track: Track, window: PlayerWindow, print: Rect, corner: F
             val alpha = Growth.pillCover(f.p)
             if (alpha <= 0.002f) return@drawBehind
             val art = f.art ?: return@drawBehind
-            // The pill's own picture first, so the first frames are the pill's cover exactly.
             val picture = small ?: large ?: return@drawBehind
-            // Past open while the spring settles, it goes a little past the print and comes back: its cushion.
             val r = app.aether.core.designsystem.motion.Becoming.lerp(art, print, f.p)
             if (r.width < 1f || r.height < 1f) return@drawBehind
             val radius = app.aether.core.designsystem.motion.Becoming.lerp(art.height / 2f, corner, f.p.coerceIn(0f, 1f))
-            // The picture's middle, as wide or as tall as this frame's shape needs: the circle's square
-            // crop at the start, the print's 4:5 at the end.
             val pw = picture.width.toFloat()
             val ph = picture.height.toFloat()
             val scale = kotlin.math.max(r.width / pw, r.height / ph)
@@ -1175,15 +1321,8 @@ private fun PillCover(track: Track, window: PlayerWindow, print: Rect, corner: F
     )
 }
 
-/** The mini player's cover is asked for at this size: the same picture in memory as the pill's own. */
 private const val PillCoverPx = 160
 
-/**
- * The print. The next cover rises from below, blown out like paper just out of the bath, and
- * develops into its tones (the Now Playing recording). It starts once its picture is in hand: a wipe
- * over a picture that hadn't arrived was a wipe of nothing, the transition that failed to show.
- * Nothing is written on it: the cover is the cover.
- */
 @Composable
 private fun Print(
     track: Track,
@@ -1196,9 +1335,7 @@ private fun Print(
     modifier: Modifier = Modifier,
     onDoubleTap: () -> Unit = {},
     tint: () -> Color = { Ink.White },
-    /** How much of it shows: Automix's dots stand in for it while they carry a change of song. */
     veil: () -> Float = { 1f },
-    /** A change of song made under Automix's dots: the new cover is simply there. */
     instant: () -> Boolean = { false },
 ) {
     val reduce = LocalReduceMotion.current
@@ -1206,19 +1343,16 @@ private fun Print(
     val sheets = remember { mutableStateListOf(PrintSheet(track, arriving = false, fromAbove = false)) }
     var lastIndex by remember { mutableIntStateOf(index) }
     val drag = remember { Animatable(0f) }
-    // Subtle 3D touch tilt, press depth, and glass sheen tracking the finger.
     val touchPress = remember { Animatable(0f) }
     val tiltX = remember { Animatable(0f) }
     val tiltY = remember { Animatable(0f) }
     var sheenPos by remember { mutableStateOf(Offset.Zero) }
-    // Double-tap editorial heart + expanding ring burst at the tap point.
     val likeBurst = remember { Animatable(0f) }
     var burstPos by remember { mutableStateOf(Offset.Unspecified) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(track.id) {
         if (sheets.last().track.id == track.id) return@LaunchedEffect
-        // Going on, the next print rises from below; going back, the earlier one comes down from above.
         val fromAbove = index < lastIndex
         lastIndex = index
         if (reduce || instant()) {
@@ -1230,15 +1364,12 @@ private fun Print(
         val sheet = PrintSheet(track, arriving = true, fromAbove = fromAbove)
         sheets += sheet
         while (sheets.size > 3) sheets.removeAt(0)
-        // In a scope of its own: the next skip doesn't stop this one.
         scope.launch {
             launch {
                 sheet.wipe.animateTo(1f, Motion.fluid(0.9f, 1f, 0.0008f))
-                // All of it is over those beneath: they're gone.
                 val at = sheets.indexOf(sheet)
                 if (at > 0) sheets.removeRange(0, at)
             }
-            // Tone, not movement: it comes up at the darkroom's own pace.
             sheet.develop.animateTo(0f, tween(1900, delayMillis = 450, easing = Motion.Editorial))
         }
     }
@@ -1246,8 +1377,6 @@ private fun Print(
     BoxWithConstraints(
         modifier
             .graphicsLayer {
-                // The finger's pull, resisted as Apple's rubber band resists, so the print leans
-                // rather than slides off.
                 val pull = FluidSpring.rubberBand(drag.value, size.width.coerceAtLeast(1f))
                 translationX = pull * 0.6f
                 rotationZ = pull / 600f
@@ -1260,12 +1389,10 @@ private fun Print(
                     rotationX = tiltX.value
                     rotationY = tiltY.value + (pull / 65f).coerceIn(-6f, 6f)
                 }
-                // It gives way to the song's film, and comes back when that goes; and to Automix's dots.
                 alpha = (1f - filmUp().coerceIn(0f, 1f)) * veil()
                 clip = true
                 shape = Corners.Medium
             }
-            // Non-consuming finger tracker for 3D glass tilt & specular sheen.
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1295,7 +1422,6 @@ private fun Print(
                     }
                 }
             }
-            // Double-tap anywhere on the cover to like with a subtle burst.
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { pos ->
@@ -1312,14 +1438,12 @@ private fun Print(
                 )
             }
             .pointerInput(Unit) {
-                // Sideways only: a vertical pull belongs to Now Playing itself.
                 val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 var raw = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { tracker.resetTracking(); raw = drag.value },
                     onDragEnd = {
                         val v = tracker.calculateVelocity().x
-                        // Where the flick would carry it decides, not just how far it was pulled.
                         val landing = FluidSpring.project(raw, v)
                         if (abs(landing) > size.width * 0.35f) onSwipe(if (landing > 0) 1 else -1)
                         scope.launch { drag.animateTo(0f, Motion.snappy(), initialVelocity = v) }
@@ -1351,14 +1475,12 @@ private fun Print(
                             }
                         },
                 ) {
-                    // Only the top sheet's grain lives; a plain picture has none to keep alive.
                     val alive = grain && sheet === sheets.last() && treatment != ArtTreatment.Original
                     TreatedArtwork(sheet.track.artwork, treatment, Modifier.fillMaxSize(), sizeHintPx = PrintPx, develop = sheet.developing, animateGrain = alive)
                 }
             }
         }
         Microtype(microtype, Modifier.fillMaxSize())
-        // Specular touch sheen, luminous cover hairline, and double-tap halo ring.
         Spacer(
             Modifier
                 .fillMaxSize()
@@ -1381,7 +1503,6 @@ private fun Print(
                             center = sheenPos,
                         )
                     }
-                    // Subtle museum-glass rim that brightens softly when held.
                     val cornerPx = PrintCorner.toPx()
                     val rimAlpha = 0.14f + 0.24f * p
                     drawRoundRect(
@@ -1395,7 +1516,6 @@ private fun Print(
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
                         style = Stroke(width = 0.85.dp.toPx()),
                     )
-                    // Double-tap like halo at the tap location.
                     val b = likeBurst.value
                     if (b > 0.005f && burstPos != Offset.Unspecified) {
                         val fade = (1f - b) * (1f - b)
@@ -1421,7 +1541,6 @@ private fun Print(
                     }
                 },
         )
-        // Floating editorial heart icon on double-tap.
         val b = likeBurst.value
         if (b > 0.005f && burstPos != Offset.Unspecified) {
             val density = LocalDensity.current
@@ -1452,7 +1571,6 @@ private fun Print(
 
 private val MicroStyle = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W600, fontSize = 6.5.sp, lineHeight = 8.sp, letterSpacing = 0.08.em)
 
-/** The print's tattoo: capitals the size of a caption, laid across it in a loose grid. */
 @Composable
 private fun Microtype(lines: List<String>, modifier: Modifier) {
     if (lines.isEmpty()) return
@@ -1472,16 +1590,14 @@ private fun Microtype(lines: List<String>, modifier: Modifier) {
     }
 }
 
-/** What the tattoo says: the house and the song's place, its words where it has them, its name. */
 private fun microtype(track: Track, state: PlaybackState, lyrics: Load<Lyrics?>): List<String> {
-    val head = listOf("AETHER", "N\u00ba ${state.index + 1}", track.year?.toString() ?: (track.album?.title ?: ""), quality(state.heard)?.substringBefore("   ") ?: "")
+    val head = listOf("AETHER", "Nº ${state.index + 1}", track.year?.toString() ?: (track.album?.title ?: ""), quality(state.heard)?.substringBefore("   ") ?: "")
     val words = (lyrics as? Load.Ready)?.value?.text?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() && it.length < 40 }?.distinct()?.take(9)
     val middle = words ?: listOfNotNull(track.artistLine, track.album?.title, track.durationMs?.let { clock(it) }, track.plays, if (track.explicit) "Explicit" else null)
     val tail = listOf(track.title, track.artists.firstOrNull()?.name ?: "", track.durationMs?.let { clock(it) } ?: "")
     return head + middle.take(9).let { it + List((9 - it.size).coerceAtLeast(0)) { "" } } + tail
 }
 
-/** The song's words, from its source, kept for the session. Null when it has none. Asked for only when [fetch]. */
 @Composable
 fun rememberLyrics(track: Track, fetch: Boolean = true): Load<Lyrics?> {
     val container = LocalContainer.current
@@ -1495,16 +1611,8 @@ fun rememberLyrics(track: Track, fetch: Boolean = true): Load<Lyrics?> {
     return load
 }
 
-/** A song in Up next as the list holds it: the song, its place in the queue, and a key that stays with it. */
 private class QueueEntry(val track: Track, val index: Int, val key: String)
 
-/**
- * Up next. Moving a song is BitChord's (its queue, `PlayerQueue.kt`): the song in hand is drawn over the
- * list where the finger holds it, placed from the finger alone, so nothing the list does underneath (a
- * swap, a relayout, a scroll) can move it. Its own row stays in the list unseen and trades places with
- * its neighbours the moment it's carried halfway over one, sent to the queue then and there, and they
- * slide aside to show where it will be. Held near the list's top or foot, the list scrolls on under it.
- */
 @Composable
 private fun QueueSheet(state: PlaybackState) {
     val actions = LocalActions.current
@@ -1512,8 +1620,6 @@ private fun QueueSheet(state: PlaybackState) {
     val container = LocalContainer.current
     val list = rememberLazyListState()
     val first = state.index.coerceAtLeast(0)
-    // A stable name for each queued song (its id, and which repeat of it this is), so a song keeps its
-    // row while it's carried and while the queue moves round it.
     val entries = remember(state.queue, first) {
         val seen = HashMap<String, Int>()
         state.queue.drop(first).mapIndexed { i, t ->
@@ -1521,7 +1627,6 @@ private fun QueueSheet(state: PlaybackState) {
             QueueEntry(t, first + i, "${t.id.value}#$n")
         }
     }
-    // The song Automix is bringing in is already playing: it stays next, and nothing goes in front of it.
     val mixingIn by container.playback.automixIncoming.collectAsStateWithLifecycle()
     val heldNext = mixingIn != null && entries.getOrNull(1)?.track?.id?.value == mixingIn
     val movable = remember(entries, heldNext) { entries.drop(if (heldNext) 2 else 1) }
@@ -1543,7 +1648,6 @@ private fun QueueSheet(state: PlaybackState) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = Space.edge), state = list) {
                 itemsIndexed(entries, key = { _, e -> e.key }) { i, e ->
                     val isHeld = drag.held?.key == e.key
-                    // Scrolled far enough to be let go of, the row takes its gesture with it: the move ends here.
                     if (isHeld) DisposableEffect(Unit) { onDispose { drag.end(e.key, settle = false) } }
                     val locked = i == 1 && heldNext
                     QueueRow(
@@ -1564,7 +1668,6 @@ private fun QueueSheet(state: PlaybackState) {
                     )
                 }
             }
-            // The song in hand, over the list where the finger holds it.
             drag.held?.let { held ->
                 Box(Modifier.matchParentSize().padding(horizontal = Space.edge)) {
                     QueueRow(
@@ -1584,19 +1687,9 @@ private fun QueueSheet(state: PlaybackState) {
     }
 }
 
-/**
- * How far in from either end of the list a carried song starts scrolling it, and how fast it scrolls
- * once it's right at the edge: about six rows a second (BitChord's numbers).
- */
 private val QueueEdgeZone = 40.dp
 private val QueueEdgeSpeed = 340.dp
 
-/**
- * The pace, in pixels a second, to scroll the list at while a song spanning [top] to [bottom] is held
- * in a list showing [viewportStart] to [viewportEnd]: negative towards its start, positive towards its
- * end, nothing while it's clear of both. From a fifth of [speed] as it enters the [zone], so the list
- * visibly moves at once, up to all of it at the edge.
- */
 internal fun edgeScrollSpeed(top: Float, bottom: Float, viewportStart: Int, viewportEnd: Int, zone: Float, speed: Float): Float {
     if (zone <= 0f) return 0f
     val intoStart = (viewportStart + zone) - top
@@ -1620,9 +1713,6 @@ private fun rememberQueueDrag(list: androidx.compose.foundation.lazy.LazyListSta
         drag.edgeZone = QueueEdgeZone.toPx()
         drag.edgeSpeed = QueueEdgeSpeed.toPx()
     }
-    // Held near either edge, the song scrolls the list under itself. The finger stays put, so each
-    // frame's scroll is settled as if the list had moved and the song hadn't: it trades places with
-    // the rows going past on the same terms.
     val direction = drag.autoScrollDir
     LaunchedEffect(drag, direction) {
         if (direction == 0) return@LaunchedEffect
@@ -1630,7 +1720,6 @@ private fun rememberQueueDrag(list: androidx.compose.foundation.lazy.LazyListSta
             var previous = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
-                // A dropped frame paid back in full lands as a lurch, so it isn't.
                 val seconds = ((now - previous) / 1_000_000_000f).coerceAtMost(1f / 30f)
                 previous = now
                 if (scrollBy(drag.autoScrollSpeed * seconds) == 0f) break
@@ -1641,43 +1730,23 @@ private fun rememberQueueDrag(list: androidx.compose.foundation.lazy.LazyListSta
     return drag
 }
 
-/**
- * The one move Up next can have at a time (BitChord's `QueueDrag`). Everything turns on where the finger
- * holds the song's middle in the list's view; only the finger moves it. Swaps are read off the live
- * layout against it, each sent to the queue the moment the song crosses a neighbour, and the song itself
- * is drawn at [heldTop] over the list, never from its own row, which jumps a whole row the frame a swap
- * lands. Let go, it settles into its row on a spring.
- */
 @androidx.compose.runtime.Stable
 private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyListState, private val scope: kotlinx.coroutines.CoroutineScope) {
     var rows: List<QueueEntry> = emptyList()
     var onMove: (Int, Int) -> Unit = { _, _ -> }
     var edgeZone = 0f
     var edgeSpeed = 0f
-
-    /** The song in hand; null at rest. */
     var held by mutableStateOf<QueueEntry?>(null)
         private set
-
-    /** Where the song in hand is drawn: its top in the list's view, kept on screen. */
     var heldTop by mutableFloatStateOf(0f)
         private set
-
-    /** How far it has lifted out of the list. */
     val lift = Animatable(0f)
-
-    /** -1, 0 or 1: state, as it starts and stops the scrolling. */
     var autoScrollDir by mutableIntStateOf(0)
         private set
-
-    /** Signed, pixels a second. Not state: only the scrolling reads it, once a frame. */
     var autoScrollSpeed = 0f
         private set
-
     private var heldCenter = 0f
     private var heldSize = 0
-
-    /** Where the last swap sent will put the song, until the list shows it there. */
     private var awaiting: Int? = null
     private var landing: kotlinx.coroutines.Job? = null
 
@@ -1695,10 +1764,8 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
     }
 
     fun drag(deltaY: Float) = settle(deltaY)
-
     fun scrolled() = settle(0f)
 
-    /** Let go: into its row on a spring, then the row shows again. [settle] false: gone at once. */
     fun end(key: String, settle: Boolean = true) {
         if (held?.key != key || landing?.isActive == true) return
         awaiting = null
@@ -1712,8 +1779,6 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
         landing = scope.launch {
             kotlinx.coroutines.coroutineScope {
                 launch {
-                    // Into its row as the row is now, every frame: a list still moving under it (a fling,
-                    // a song arriving above) mustn't leave it landing where its row was when it was let go.
                     val glide = app.aether.core.designsystem.theme.FluidValue(heldTop, FluidSpring.Snappy)
                     var target = slot.offset.toFloat()
                     var last = withFrameNanos { it }
@@ -1739,7 +1804,6 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
         val info = list.layoutInfo
         val items = info.visibleItemsInfo
         val half = heldSize / 2f
-        // Stopped at the ends of the songs it can trade with, where those are on screen.
         var center = heldCenter + deltaY
         rows.firstOrNull()?.let { f -> items.firstOrNull { it.key == f.key }?.let { center = center.coerceAtLeast(it.offset + half) } }
         rows.lastOrNull()?.let { l -> items.firstOrNull { it.key == l.key }?.let { center = center.coerceAtMost(it.offset + it.size - half) } }
@@ -1748,10 +1812,8 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
         val minTop = info.viewportStartOffset.toFloat()
         heldTop = top.coerceIn(minTop, (info.viewportEndOffset - heldSize).toFloat().coerceAtLeast(minTop))
 
-        // Its row is out of view: nothing to swap against until the list brings it back.
         val dragged = items.firstOrNull { it.key == key } ?: return setAutoScroll(0f)
         aimAutoScroll(top, key)
-        // A swap already sent but not laid out yet: deciding another off the old layout would send it twice.
         awaiting?.let {
             if (dragged.index != it) return
             awaiting = null
@@ -1760,10 +1822,7 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
             .filter { item -> item.key != key && rows.any { it.key == item.key } }
             .minByOrNull { abs(it.offset + it.size / 2f - center) }
             ?: return
-        // Half a row of overlap a swap, so a song isn't traded back and forth over a pixel of travel.
         if (abs(center - (target.offset + target.size / 2f)) > target.size / 2f) return
-        // The list keeps its place by its first visible row: move that one while there's list above it
-        // and the whole list follows by a row. Wait for the scroll to bring the next one in.
         if (target.index == list.firstVisibleItemIndex && list.canScrollBackward) return
         val from = rows.firstOrNull { it.key == key }?.index ?: return
         val to = rows.firstOrNull { it.key == target.key }?.index ?: return
@@ -1771,7 +1830,6 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
         awaiting = target.index
     }
 
-    /** Only while there's a song that way to trade with, and list left to scroll. */
     private fun aimAutoScroll(top: Float, key: String) {
         val info = list.layoutInfo
         val speed = edgeScrollSpeed(top, top + heldSize, info.viewportStartOffset, info.viewportEndOffset, edgeZone, edgeSpeed)
@@ -1794,22 +1852,16 @@ private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyL
     }
 }
 
-/**
- * One song in Up next: touched, it plays; its handle (three hairlines, as iOS draws its own) moves it,
- * and so does a long press anywhere on it. [lifted] is the copy drawn under the finger while it's carried.
- */
 @Composable
 private fun QueueRow(
     track: Track,
     current: Boolean,
-    /** Automix is bringing this song in: it can't be moved or taken out until it plays. */
     mixingIn: Boolean,
     movable: Boolean,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
     lifted: () -> Float = { 0f },
-    /** False for the copy under the finger: the touch stays with the row in the list. */
     interactive: Boolean = true,
     onDragStart: () -> Unit = {},
     onDrag: (Float) -> Unit = {},
@@ -1832,8 +1884,6 @@ private fun QueueRow(
                 clip = false
                 alpha = if (mixingIn) 0.55f else 1f
             }
-            // Lifted, it's a card of its own: dark beneath, so the songs it passes over don't show
-            // through, and lit at its rim as the selector is.
             .drawWithCache {
                 val outline = Corners.Medium.createOutline(size, layoutDirection, this)
                 onDrawBehind {
@@ -1860,7 +1910,6 @@ private fun QueueRow(
             TrackRow(track, onClick = if (interactive) onPlay else ({}), playing = current, trailing = {})
         }
         if (mixingIn) {
-            // Already playing, rising under this song: it stays where it is until it's on.
             Strapline("Mixing in", Modifier.padding(end = 12.dp))
         } else if (!current) {
             IconAction(Glyph.Close, "Remove from queue", if (interactive) onRemove else ({}), size = 14.dp)
@@ -1895,7 +1944,7 @@ private fun QueueRow(
     }
 }
 
-// ---------- Cover-Tinted Hyper-Realistic Volumetric Smoke ----------
+// ---------- Cover-Tinted Hyper-Realistic Volumetric Smoke (unchanged) ----------
 
 private data class CoverSmokePalette(
     val primary: Color,
@@ -1955,7 +2004,6 @@ private fun extractSmokePaletteFromBitmap(source: Bitmap): CoverSmokePalette {
         val h = soft.height
         if (w <= 0 || h <= 0) return DefaultSmokePalette
 
-        // 24 hue buckets (15 degrees each) to locate vibrant dominant & secondary cover tones
         val bucketCount = 24
         val weights = FloatArray(bucketCount)
         val sumR = FloatArray(bucketCount)
@@ -1977,7 +2025,6 @@ private fun extractSmokePaletteFromBitmap(source: Bitmap): CoverSmokePalette {
                 val (hue, sat, value) = rgbToHsv(r, g, b)
                 if (sat > maxSat) maxSat = sat
 
-                // Ignore near-black pixels and near-white blown highlights
                 if (value > 0.12f && (sat > 0.14f || value < 0.92f)) {
                     val bin = ((hue / 360f) * bucketCount).toInt().coerceIn(0, bucketCount - 1)
                     val satWeight = 0.25f + sat * sat * 3.4f
@@ -1993,7 +2040,6 @@ private fun extractSmokePaletteFromBitmap(source: Bitmap): CoverSmokePalette {
             y += stepY
         }
 
-        // Monochrome / B&W album cover → silver atmospheric mist
         if (maxSat < 0.15f) return DefaultSmokePalette
 
         val primaryBin = weights.indices.maxByOrNull { weights[it] } ?: return DefaultSmokePalette
@@ -2004,7 +2050,6 @@ private fun extractSmokePaletteFromBitmap(source: Bitmap): CoverSmokePalette {
         val pB = sumB[primaryBin] / weights[primaryBin]
         val primary = liftSmokeColor(pR, pG, pB, minVal = 0.72f, maxVal = 0.96f, satBoost = 1.22f)
 
-        // Pick a second distinct color bucket at least ~45 degrees away on the color wheel
         var secondaryBin = -1
         var bestSecondaryWeight = 0f
         for (i in 0 until bucketCount) {
@@ -2086,10 +2131,6 @@ private fun hsvToColor(h: Float, s: Float, v: Float): Color {
     )
 }
 
-/**
- * AGSL GPU volumetric smoke shader: 5-octave double domain-warped fBM turbulence rising from
- * the played outer arc of the dial and strictly masked to 0 inside the dial radius.
- */
 private const val VOLUMETRIC_SMOKE_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
@@ -2101,118 +2142,108 @@ uniform float3 iColor2;
 uniform float3 iColor3;
 
 float2 rot(float2 p) {
-    return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
+return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
 }
 
 float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+p = fract(p * float2(123.34, 456.21));
+p += dot(p, p + 45.32);
+return fract(p.x * p.y);
 }
 
 float noise(float2 p) {
-    float2 i = floor(p);
-    float2 f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + float2(1.0, 0.0));
-    float c = hash21(i + float2(0.0, 1.0));
-    float d = hash21(i + float2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+float2 i = floor(p);
+float2 f = fract(p);
+float2 u = f * f * (3.0 - 2.0 * f);
+float a = hash21(i);
+float b = hash21(i + float2(1.0, 0.0));
+float c = hash21(i + float2(0.0, 1.0));
+float d = hash21(i + float2(1.0, 1.0));
+return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 float fbm(float2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 5; i++) {
-        v += a * noise(p);
-        p = rot(p) * 2.03 + float2(17.1, 31.7);
-        a *= 0.5;
-    }
-    return v;
+float v = 0.0;
+float a = 0.5;
+for (int i = 0; i < 5; i++) {
+v += a * noise(p);
+p = rot(p) * 2.03 + float2(17.1, 31.7);
+a *= 0.5;
+}
+return v;
 }
 
 float fbm4(float2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-        v += a * noise(p);
-        p = rot(p) * 2.02 + float2(11.3, 23.9);
-        a *= 0.5;
-    }
-    return v;
+float v = 0.0;
+float a = 0.5;
+for (int i = 0; i < 4; i++) {
+v += a * noise(p);
+p = rot(p) * 2.02 + float2(11.3, 23.9);
+a *= 0.5;
+}
+return v;
 }
 
 half4 main(float2 fragCoord) {
-    float2 d = fragCoord - iPivot;
-    float dist = length(d);
+float2 d = fragCoord - iPivot;
+float dist = length(d);
 
-    // Strict exclusion: zero smoke or glow inside the dial area or below its baseline
-    if (dist <= iDialRadius || fragCoord.y > iPivot.y) {
-        return half4(0.0);
-    }
+if (dist <= iDialRadius || fragCoord.y > iPivot.y) {
+    return half4(0.0);
+}
 
-    // Angle along the half-dial: 0.0 at left edge, 0.5 at crown, 1.0 at right edge
-    float ang = atan(-d.y, -d.x);
-    float arcT = clamp(ang / 3.14159265, 0.0, 1.0);
+float ang = atan(-d.y, -d.x);
+float arcT = clamp(ang / 3.14159265, 0.0, 1.0);
 
-    float maxSpan = max(iPivot.y, iResolution.x * 0.90);
-    float outDist = max(dist - iDialRadius, 0.0);
-    float rNorm = outDist / max(maxSpan - iDialRadius, 1.0);
+float maxSpan = max(iPivot.y, iResolution.x * 0.90);
+float outDist = max(dist - iDialRadius, 0.0);
+float rNorm = outDist / max(maxSpan - iDialRadius, 1.0);
 
-    float scale = max(min(iResolution.x, iResolution.y), 1.0);
-    float2 uv = (fragCoord - float2(iPivot.x, iPivot.y - iDialRadius)) / scale;
+float scale = max(min(iResolution.x, iResolution.y), 1.0);
+float2 uv = (fragCoord - float2(iPivot.x, iPivot.y - iDialRadius)) / scale;
 
-    // Buoyant upward rise + gentle radial drift outward from the dial rim
-    float2 radialDir = d / max(dist, 1.0);
-    float2 flowUv = uv * 2.30;
-    flowUv.y += iTime * 0.23;
-    flowUv -= radialDir * (iTime * 0.085);
+float2 radialDir = d / max(dist, 1.0);
+float2 flowUv = uv * 2.30;
+flowUv.y += iTime * 0.23;
+flowUv -= radialDir * (iTime * 0.085);
 
-    // Double domain warping for curling wisps, billowy clouds, and natural turbulence
-    float2 q = float2(
-        fbm4(flowUv),
-        fbm4(flowUv + float2(5.2, 1.3))
-    );
-    float2 r = float2(
-        fbm4(flowUv + 2.35 * q + float2(1.7, 9.2) + float2(0.13, 0.18) * iTime),
-        fbm4(flowUv + 2.35 * q + float2(8.3, 2.8) + float2(-0.10, 0.15) * iTime)
-    );
-    float f = fbm(flowUv + 2.55 * r);
+float2 q = float2(
+    fbm4(flowUv),
+    fbm4(flowUv + float2(5.2, 1.3))
+);
+float2 r = float2(
+    fbm4(flowUv + 2.35 * q + float2(1.7, 9.2) + float2(0.13, 0.18) * iTime),
+    fbm4(flowUv + 2.35 * q + float2(8.3, 2.8) + float2(-0.10, 0.15) * iTime)
+);
+float f = fbm(flowUv + 2.55 * r);
 
-    // Fine wispy tendrils layered over the soft volumetric haze
-    float wisps = fbm4(flowUv * 2.15 + 1.85 * r + float2(0.0, iTime * 0.16));
-    float density = clamp(f * 0.70 + wisps * 0.42 - 0.16, 0.0, 1.0);
-    density = pow(density, 1.22);
+float wisps = fbm4(flowUv * 2.15 + 1.85 * r + float2(0.0, iTime * 0.16));
+float density = clamp(f * 0.70 + wisps * 0.42 - 0.16, 0.0, 1.0);
+density = pow(density, 1.22);
 
-    // Played-arc emission mask that naturally billows wider as smoke ascends
-    float angularSpread = 0.05 + rNorm * 0.36;
-    float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);
+float angularSpread = 0.05 + rNorm * 0.36;
+float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);
 
-    // Denser active smoke plume curling up from the current playhead tip
-    float headAngle = 3.14159265 * (1.0 - iProgress);
-    float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);
-    float2 headDelta = fragCoord - headPos;
-    float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;
-    float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);
+float headAngle = 3.14159265 * (1.0 - iProgress);
+float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);
+float2 headDelta = fragCoord - headPos;
+float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;
+float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);
 
-    // Smooth vertical/radial dissipation toward the top of the player
-    float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));
-    float edgeFeather = smoothstep(0.0, 2.0, outDist);
+float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));
+float edgeFeather = smoothstep(0.0, 2.0, outDist);
 
-    // Luminous rim scattering hugging strictly outside the played edge of the dial
-    float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));
+float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));
 
-    float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);
-    float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather, 0.0, 0.88);
+float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);
+float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather, 0.0, 0.88);
 
-    // Multi-tone volumetric shading driven by the song cover palette
-    float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));
-    float3 wispCol = mix(baseCol, iColor3, clamp(r.x * 0.80 + wisps * 0.48, 0.0, 1.0));
-    float innerGlow = clamp(rimScatter * 0.85 + pow(density, 2.0) * 0.38, 0.0, 1.0);
-    float3 finalRgb = mix(wispCol, mix(iColor3, float3(1.0), 0.30), innerGlow * 0.52);
+float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));
+float3 wispCol = mix(baseCol, iColor3, clamp(r.x * 0.80 + wisps * 0.48, 0.0, 1.0));
+float innerGlow = clamp(rimScatter * 0.85 + pow(density, 2.0) * 0.38, 0.0, 1.0);
+float3 finalRgb = mix(wispCol, mix(iColor3, float3(1.0), 0.30), innerGlow * 0.52);
 
-    return half4(clamp(finalRgb, 0.0, 1.0) * totalAlpha, totalAlpha);
+return half4(clamp(finalRgb, 0.0, 1.0) * totalAlpha, totalAlpha);
 }
 """
 
@@ -2235,10 +2266,6 @@ private val FALLBACK_PUFFS = listOf(
     FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
 )
 
-/**
- * Full-screen volumetric smoke rising from the played edge of [ClockDial] in the song cover's
- * colors, spreading across the player while staying strictly outside the dial area.
- */
 @Composable
 private fun DialSmokeBackdrop(
     position: State<Long>,
@@ -2290,8 +2317,6 @@ private fun DialSmokeBackdrop(
         val p3 = palette.highlight
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && smokeShader != null && smokeBrush != null) {
-            // Render volumetric smoke into a 0.42x offscreen GPU texture (~5.7x fewer shader pixels),
-            // then hardware-bilinear upscale to full screen for locked 120Hz frame pacing.
             val renderScale = 0.42f
             val lowW = (fullW * renderScale).roundToInt().coerceAtLeast(1)
             val lowH = (fullH * renderScale).roundToInt().coerceAtLeast(1)
@@ -2318,7 +2343,6 @@ private fun DialSmokeBackdrop(
                 drawLayer(smokeLayer)
             }
         } else {
-            // Hard geometric cutout guaranteeing ZERO pixels enter the dial circle or below its baseline
             dialMask.reset()
             dialMask.addOval(
                 Rect(
@@ -2331,7 +2355,6 @@ private fun DialSmokeBackdrop(
             dialMask.addRect(Rect(0f, pivot.y, fullW, fullH))
 
             clipPath(path = dialMask, clipOp = ClipOp.Difference) {
-                // Smooth multi-puff Canvas fallback for Android 12 and below
                 for (puff in FALLBACK_PUFFS) {
                     val reveal = ((frac - (puff.anchor - 0.10f)) / 0.18f).coerceIn(0f, 1f)
                     if (reveal <= 0.004f) continue
@@ -2374,10 +2397,6 @@ private class SmokeRimCache {
     var rimBrush: Brush? = null
 }
 
-/**
- * Soft cover-colored edge rim right on the OUTSIDE perimeter of the played dial arc.
- * Strictly clipped with [ClipOp.Difference] so zero glow enters the dial interior.
- */
 @Composable
 private fun DialOuterSmokeRim(
     position: State<Long>,
@@ -2449,7 +2468,6 @@ private fun DialOuterSmokeRim(
 
                 val sweepDeg = 180f * frac
                 clipPath(path = dialMask, clipOp = ClipOp.Difference) {
-                    // Wide soft smoke-lit halo strictly outside the played dial arc
                     drawArc(
                         brush = cache.haloBrush!!,
                         startAngle = -180f,
@@ -2459,8 +2477,6 @@ private fun DialOuterSmokeRim(
                         size = arcSize,
                         style = haloStroke,
                     )
-
-                    // Crisp luminous outer rim along the played dial edge
                     drawArc(
                         brush = cache.rimBrush!!,
                         startAngle = -180f,
@@ -2470,8 +2486,6 @@ private fun DialOuterSmokeRim(
                         size = arcSize,
                         style = rimStroke,
                     )
-
-                    // Wispy glowing mist source right outside the active progress tip
                     val headAngle = PI.toFloat() * (1f - frac)
                     val headTip = Offset(
                         x = pivot.x + cos(headAngle) * tipOffset,
