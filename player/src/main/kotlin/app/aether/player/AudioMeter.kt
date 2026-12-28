@@ -5,6 +5,8 @@ package app.aether.player
 import app.aether.player.automix.AudioBlock
 import app.aether.player.automix.FloatAudioProcessor
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sqrt
 
 /**
@@ -12,7 +14,7 @@ import kotlin.math.sqrt
  * of the sound path, which changes nothing and measures only while something [listen]s, which is only
  * while two copies of a song are being lined up.
  *
- * - Mixed to mono and measured as RMS over 10 ms blocks.
+ * - Mixed to mono and measured as RMS over 10 ms blocks, whole and again below about 150 Hz (the bass).
  * - Each block is stamped with its place in the song: the sink says where each stream starts
  *   ([onStreamStart], what Media3 hands its own processors as `positionOffsetUs`), and the blocks count
  *   on from there, so a reader asks by song position ([levelAt]) and the reading lines up with the sound.
@@ -23,6 +25,7 @@ import kotlin.math.sqrt
 internal class AudioMeter : FloatAudioProcessor {
     private val starts = LongArray(CAPACITY)
     private val levels = FloatArray(CAPACITY)
+    private val lows = FloatArray(CAPACITY)
     @Volatile private var written = 0L
     @Volatile private var generation = 0
     @Volatile private var blockUs = BLOCK_MS * 1000L
@@ -35,6 +38,9 @@ internal class AudioMeter : FloatAudioProcessor {
     private var frames = 0L
     private var inBlock = 0
     private var sum = 0.0
+    private var lowSum = 0.0
+    private var low = 0f
+    private var lowStep = 0f
 
     /** Measures for as long as this is open. */
     fun listen(): AutoCloseable {
@@ -54,6 +60,7 @@ internal class AudioMeter : FloatAudioProcessor {
         channels = channelCount
         blockFrames = (sampleRate * BLOCK_MS / 1000).coerceAtLeast(1)
         blockUs = blockFrames * 1_000_000L / sampleRate.coerceAtLeast(1)
+        lowStep = (1.0 - exp(-2.0 * PI * BASS_HZ / sampleRate.coerceAtLeast(1))).toFloat()
     }
 
     /** The stream starts afresh at [positionOffsetUs] in the song: a seek, or a new song. */
@@ -65,13 +72,14 @@ internal class AudioMeter : FloatAudioProcessor {
     override fun process(block: AudioBlock) {
         val count = block.frameCount
         if (count == 0 || channels <= 0 || sampleRate <= 0) return
-        if (listeners.get() > 0) {
+        if (listeners.get() > 0 || watchers.get() > 0) {
             measure(block)
         } else {
             // Nobody listening: only the song position counts on, so listening can start mid-stream.
             frames += count
             inBlock = 0
             sum = 0.0
+            lowSum = 0.0
         }
     }
 
@@ -84,20 +92,24 @@ internal class AudioMeter : FloatAudioProcessor {
             for (ch in 0 until count) mono += samples[i++]
             mono /= count
             sum += (mono * mono).toDouble()
+            low += lowStep * (mono - low)
+            lowSum += (low * low).toDouble()
             frames++
             if (++inBlock == blockFrames) {
-                publish(offsetUs + (frames - blockFrames) * 1_000_000L / sampleRate, sqrt(sum / blockFrames).toFloat())
+                publish(offsetUs + (frames - blockFrames) * 1_000_000L / sampleRate, sqrt(sum / blockFrames).toFloat(), sqrt(lowSum / blockFrames).toFloat())
                 inBlock = 0
                 sum = 0.0
+                lowSum = 0.0
             }
         }
     }
 
-    private fun publish(startUs: Long, level: Float) {
+    private fun publish(startUs: Long, level: Float, bass: Float) {
         val n = written
         val i = (n % CAPACITY).toInt()
         starts[i] = startUs
         levels[i] = level
+        lows[i] = bass
         written = n + 1
     }
 
@@ -116,6 +128,8 @@ internal class AudioMeter : FloatAudioProcessor {
         frames = 0
         inBlock = 0
         sum = 0.0
+        lowSum = 0.0
+        low = 0f
     }
 
     /** The ring slot of the block covering [positionMs], or -1. */
@@ -142,7 +156,21 @@ internal class AudioMeter : FloatAudioProcessor {
         return if (generation == gen) level else -1f
     }
 
+    /** The bass at [positionMs], as [levelAt] reads the whole signal. */
+    fun bassAt(positionMs: Long): Float {
+        val gen = generation
+        val i = slotAt(positionMs)
+        if (i < 0) return -1f
+        val bass = lows[i]
+        return if (generation == gen) bass else -1f
+    }
+
     companion object {
+        /** Screens watching the music ([LiveLevels]): every meter measures while there are any. */
+        val watchers = AtomicInteger(0)
+
+        private const val BASS_HZ = 150.0
+
         const val BLOCK_MS = 10
 
         /** Five seconds of blocks: far more than the player ever decodes ahead. */

@@ -234,6 +234,7 @@ class PlaybackService : MediaLibraryService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         chosen = ChosenSources(this, env, DefaultMediaSourceFactory(audio))
         active = buildPeer(ownsSession = true, sources = chosen)
+        LiveLevels.meter = active.meter
         // Before anything that asks whether a TV is playing (the crossfade, Automix) is built.
         cast = CastPlayback(this, scope, env.http, localPlayer = { player }, resolve = ::castSourceOf, onReceiverAdvanced = ::onTvAdvanced)
         player.addListener(watcher)
@@ -390,6 +391,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        LiveLevels.meter = null
         output.stop()
         saveNow()
         widgetShown?.let { if (it.playing) { WidgetState.save(this, it.copy(playing = false)); env.widgetsChanged() } }
@@ -523,6 +525,7 @@ class PlaybackService : MediaLibraryService() {
         outgoing.removeListener(watcher)
         // The roles move before anything is told, so what's read first describes the new arrangement.
         active = to
+        LiveLevels.meter = to.meter
         spare = from
         incoming.addListener(watcher)
         crossfader.adopt(incoming)
