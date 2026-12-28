@@ -2,6 +2,7 @@
 
 package app.aether.ui.player
 
+import app.aether.player.LiveLevels
 import app.aether.player.cast.CastController
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -535,14 +536,6 @@ import kotlin.random.Random
   }
   // Its foot (the dial, the ring and the keys either side), where it stands, the same way.
   Box(Modifier.fillMaxSize().bloom(window, player)) {
-  DialOuterSmokeRim(
-  position = dialPosition,
-  durationMs = state.durationMs,
-  dialRadius = stage.dialRadius,
-  dialPivotY = stage.dialPivotY,
-  palette = smokePalette,
-  modifier = Modifier.fillMaxSize(),
-  )
   ClockDial(
   position = dialPosition,
   durationMs = state.durationMs,
@@ -552,6 +545,18 @@ import kotlin.random.Random
   running = !lyricsUp && shown,
   window = { automixWindow.value?.let { it.start to it.end } },
   modifier = Modifier.at(stage.dial),
+  )
+  // The music itself, rippling out from the hand between the marks and the keys.
+  LivingDial(
+  position = dialPosition,
+  durationMs = state.durationMs,
+  dialRadius = stage.dialRadius,
+  dialPivotY = stage.dialPivotY,
+  palette = smokePalette,
+  running = shown && state.isPlaying && !still && !lyricsUp,
+  // Bit-perfect goes round the meter, and a TV plays elsewhere: nothing to read.
+  now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
+  modifier = Modifier.fillMaxSize(),
   )
   // Over the dial, so its keys always take the touch where the two meet.
   RingControls(
@@ -1957,6 +1962,89 @@ return drag
   }
   }
 
+// ---------- Living Dial ----------
+
+/** How many moments of the music the ripple remembers, at sixty a second. */
+private const val RippleLength = 64
+
+/**
+ * A second ring of marks just outside the dial's, driven by the player's own meter: each beat leaves
+ * the hand and travels round the dial both ways, in the cover's colour. Only what's measured is drawn:
+ * where nothing is, or with reduced motion, there are no marks.
+ */
+@Composable
+private fun LivingDial(
+  position: State<Long>,
+  durationMs: Long,
+  dialRadius: Dp,
+  dialPivotY: Dp,
+  palette: AnimatedSmokePalette,
+  running: Boolean,
+  now: () -> Long?,
+  modifier: Modifier = Modifier,
+) {
+  val reduce = LocalReduceMotion.current
+  val readNow by rememberUpdatedState(now)
+  val history = remember { FloatArray(RippleLength) }
+  var newest by remember { mutableIntStateOf(0) }
+
+  DisposableEffect(running, reduce) {
+    val watch = if (running && !reduce) LiveLevels.watch() else null
+    onDispose { watch?.close() }
+  }
+
+  LaunchedEffect(running, reduce) {
+    if (!running || reduce) {
+      history.fill(0f)
+      newest++
+      return@LaunchedEffect
+    }
+    // The loudest recent bass, so a kick stands out in a quiet song as in a loud one.
+    var peak = 0.05f
+    var last = withFrameNanos { it }
+    while (true) {
+      val frame = withFrameNanos { it }
+      // Sixty a second on any screen, so the ripple travels at one speed.
+      if (frame - last < 15_000_000L) continue
+      val dt = ((frame - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+      last = frame
+      val at = readNow()
+      val low = if (at == null) -1f else LiveLevels.bass(at)
+      val level = if (at == null) -1f else LiveLevels.loudness(at)
+      peak = max(max(low, peak - dt * 0.08f), 0.05f)
+      val punch = (low.coerceAtLeast(0f) / peak).coerceIn(0f, 1f)
+      history[(newest + 1).mod(RippleLength)] =
+        (punch * punch * punch * 0.75f + (level * 3.1f).coerceIn(0f, 1f) * 0.25f).coerceIn(0f, 1f)
+      newest++
+    }
+  }
+
+  Canvas(modifier) {
+    val head = newest
+    if (durationMs <= 0L) return@Canvas
+    val pivot = Offset(size.width / 2f, dialPivotY.toPx())
+    val inner = dialRadius.toPx() + 3.dp.toPx()
+    // The housing's inner arc is 18 dp outside the marks: the longest ripple stops short of it.
+    val reach = 13.dp.toPx()
+    val hand = (position.value.toFloat() / durationMs).coerceIn(0f, 1f) * 60f
+    val color = palette.highlight
+    for (i in 0..60) {
+      val distance = abs(i - hand)
+      val v = history[(head - distance.toInt()).mod(RippleLength)] * (1f - distance / 90f)
+      if (v < 0.03f) continue
+      val a = PI.toFloat() * (1f - i / 60f)
+      val dir = Offset(cos(a), -sin(a))
+      drawLine(
+        color.copy(alpha = 0.25f + 0.7f * v),
+        pivot + dir * inner,
+        pivot + dir * (inner + reach * v),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round,
+      )
+    }
+  }
+}
+
 // ---------- Cover-Tinted Hyper-Realistic Volumetric Smoke ----------
 
 private data class CoverSmokePalette(
@@ -2228,59 +2316,51 @@ float rNorm = outDist / max(maxSpan - iDialRadius, 1.0);
 float scale = max(min(iResolution.x, iResolution.y), 1.0);  
 float2 uv = (fragCoord - float2(iPivot.x, iPivot.y - iDialRadius)) / scale;  
 
-// Buoyant upward rise + gentle radial drift outward from the dial rim  
-float2 radialDir = d / max(dist, 1.0);  
-float2 flowUv = uv * 2.30;  
-flowUv.y += iTime * 0.23;  
-flowUv -= radialDir * (iTime * 0.085);  
+// Smoke rises slowly and spreads as it climbs: the pattern is stretched less the higher it is.
+float2 radialDir = d / max(dist, 1.0);
+float2 flowUv = uv * (2.6 - 0.9 * clamp(rNorm, 0.0, 1.0));
+flowUv.y += iTime * 0.16;
+flowUv -= radialDir * (iTime * 0.035);
 
-// Double domain warping for curling wisps, billowy clouds, and natural turbulence  
-float2 q = float2(  
-    fbm4(flowUv),  
-    fbm4(flowUv + float2(5.2, 1.3))  
-);  
-float2 r = float2(  
-    fbm4(flowUv + 2.35 * q + float2(1.7, 9.2) + float2(0.13, 0.18) * iTime),  
-    fbm4(flowUv + 2.35 * q + float2(8.3, 2.8) + float2(-0.10, 0.15) * iTime)  
-);  
-float f = fbm(flowUv + 2.55 * r);  
+// Domain warping for slow curls; both layers keep evolving, so shapes fold instead of sliding.
+float2 q = float2(
+    fbm4(flowUv + float2(0.0, 0.05) * iTime),
+    fbm4(flowUv + float2(5.2, 1.3) - float2(0.04, 0.0) * iTime)
+);
+float2 r = float2(
+    fbm4(flowUv + 2.1 * q + float2(1.7, 9.2) + float2(0.07, 0.09) * iTime),
+    fbm4(flowUv + 2.1 * q + float2(8.3, 2.8) + float2(-0.06, 0.08) * iTime)
+);
+float f = fbm(flowUv + 2.3 * r);
+float wisps = fbm4(flowUv * 1.9 + 1.7 * r + float2(0.0, iTime * 0.09));
+// A wide, soft threshold: no hard-edged clumps.
+float density = smoothstep(0.24, 0.82, f * 0.72 + wisps * 0.28);
 
-// Fine wispy tendrils layered over the soft volumetric haze  
-float wisps = fbm4(flowUv * 2.15 + 1.85 * r + float2(0.0, iTime * 0.16));  
-float density = clamp(f * 0.70 + wisps * 0.42 - 0.16, 0.0, 1.0);  
-density = pow(density, 1.22);  
+float angularSpread = 0.14 + rNorm * 0.42;
+float playedMask = 1.0 - smoothstep(iProgress - 0.08, iProgress + angularSpread, arcT);
 
-// Played-arc emission mask that naturally billows wider as smoke ascends  
-float angularSpread = 0.05 + rNorm * 0.36;  
-float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);  
+float headAngle = 3.14159265 * (1.0 - iProgress);
+float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);
+float2 headDelta = fragCoord - headPos;
+float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;
+float headPlume = exp(-headDist * headDist * 4.0) * smoothstep(0.0, 0.035, iProgress);
 
-// Denser active smoke plume curling up from the current playhead tip  
-float headAngle = 3.14159265 * (1.0 - iProgress);  
-float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);  
-float2 headDelta = fragCoord - headPos;  
-float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;  
-float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);  
+float radialFade = exp(-rNorm * 1.5) * (1.0 - smoothstep(0.70, 1.10, rNorm));
+// Thins out towards the dial, with no bright or hard edge against it.
+float edgeFeather = smoothstep(0.0, scale * 0.07, outDist);
 
-// Smooth vertical/radial dissipation toward the top of the player  
-float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));  
-float edgeFeather = smoothstep(0.0, 2.0, outDist);  
+float smokeBody = (playedMask * radialFade * 0.90 + headPlume * 0.35) * (0.08 + 0.92 * density);
+float totalAlpha = clamp(smokeBody * edgeFeather * 0.82, 0.0, 0.70);
+// A grain of noise under one colour step, so the soft gradients don't band.
+totalAlpha = clamp(totalAlpha + (hash21(fragCoord) - 0.5) / 255.0 * step(0.004, totalAlpha), 0.0, 1.0);
 
-// Luminous rim scattering hugging strictly outside the played edge of the dial  
-float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));  
-
-float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);  
-// A 2 Hz surge (decorative: it does not follow the music's beat).
-float beat = pow(0.5 + 0.5 * sin(iTime * 6.6), 4.0);
-float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather * (0.95 + 0.45 * beat), 0.0, 0.92);  
-
-// Multi-tone volumetric shading driven by the song cover palette  
-float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));  
-float3 wispCol = mix(baseCol, iColor3, clamp(r.x * 0.80 + wisps * 0.48, 0.0, 1.0));  
-float innerGlow = clamp(rimScatter * 0.85 + pow(density, 2.0) * 0.38, 0.0, 1.0);  
-float3 finalRgb = mix(wispCol, mix(iColor3, float3(1.0), 0.30), innerGlow * 0.52);  
+// Smoke is lit, not a light: the cover's colour, greyed, a little paler where it is thick.
+float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));
+float grey = dot(baseCol, float3(0.299, 0.587, 0.114));
+float3 smokeCol = mix(baseCol, float3(grey), 0.28);
+float3 finalRgb = mix(smokeCol * 0.72, mix(smokeCol, iColor3, 0.45), clamp(density * 0.75 + r.x * 0.35, 0.0, 1.0));
 
 return half4(clamp(finalRgb, 0.0, 1.0) * totalAlpha, totalAlpha);
-
 }
 """
 
@@ -2341,7 +2421,7 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
   val now = withFrameNanos { it }
   val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
   last = now
-  clock += dt * 1.9f
+  clock += dt
   }
   }
 
@@ -2434,141 +2514,6 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
    }
 
   }
-  }
-
-private class SmokeRimCache {
-var p1: Color = Color.Unspecified
-var p2: Color = Color.Unspecified
-var p3: Color = Color.Unspecified
-var pivot: Offset = Offset.Unspecified
-var haloBrush: Brush? = null
-var rimBrush: Brush? = null
-}
-
-/**
-
-- Soft cover-colored edge rim right on the OUTSIDE perimeter of the played dial arc.
-
-- Strictly clipped with [ClipOp.Difference] so zero glow enters the dial interior.
-  */
-  @Composable
-  private fun DialOuterSmokeRim(
-  position: State<Long>,
-  durationMs: Long,
-  dialRadius: Dp,
-  dialPivotY: Dp,
-  palette: AnimatedSmokePalette,
-  modifier: Modifier = Modifier,
-  ) {
-  val dialMask = remember { Path() }
-  val cache = remember { SmokeRimCache() }
-
-  Spacer(
-  modifier.drawWithCache {
-  val w = size.width
-  val h = size.height
-  val pivot = Offset(w / 2f, dialPivotY.toPx())
-  val safeRadius = dialRadius.toPx().coerceAtLeast(20f) + 2.dp.toPx()
-  val rimR = safeRadius + 3.dp.toPx()
-  val topLeft = Offset(pivot.x - rimR, pivot.y - rimR)
-  val arcSize = Size(rimR * 2f, rimR * 2f)
-  val haloStroke = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
-  val rimStroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-  val tipOffset = safeRadius + 5.dp.toPx()
-  val orbRadius = 26.dp.toPx().coerceAtLeast(1f)
-
-  dialMask.reset()  
-       if (w > 1f && h > 1f) {  
-           dialMask.addOval(  
-               Rect(  
-                   left = pivot.x - safeRadius,  
-                   top = pivot.y - safeRadius,  
-                   right = pivot.x + safeRadius,  
-                   bottom = pivot.y + safeRadius,  
-               ),  
-           )  
-           dialMask.addRect(Rect(0f, pivot.y, w, h))  
-       }  
-
-       onDrawBehind {  
-           if (w <= 1f || h <= 1f) return@onDrawBehind  
-           val dur = durationMs.coerceAtLeast(1L)  
-           val frac = (position.value.toFloat() / dur.toFloat()).coerceIn(0f, 1f)  
-           if (frac <= 0.002f) return@onDrawBehind  
-
-           val p1 = palette.primary  
-           val p2 = palette.secondary  
-           val p3 = palette.highlight  
-           if (cache.haloBrush == null || cache.p1 != p1 || cache.p2 != p2 || cache.p3 != p3 || cache.pivot != pivot) {  
-               cache.p1 = p1  
-               cache.p2 = p2  
-               cache.p3 = p3  
-               cache.pivot = pivot  
-               cache.haloBrush = Brush.sweepGradient(  
-                   0.00f to p3.copy(alpha = 0.28f),  
-                   0.50f to p2.copy(alpha = 0.24f),  
-                   0.75f to p1.copy(alpha = 0.34f),  
-                   1.00f to p3.copy(alpha = 0.28f),  
-                   center = pivot,  
-               )  
-               cache.rimBrush = Brush.sweepGradient(  
-                   0.00f to p3.copy(alpha = 0.72f),  
-                   0.50f to p2.copy(alpha = 0.58f),  
-                   0.75f to p1.copy(alpha = 0.74f),  
-                   1.00f to p3.copy(alpha = 0.72f),  
-                   center = pivot,  
-               )  
-           }  
-
-           val sweepDeg = 180f * frac  
-           clipPath(path = dialMask, clipOp = ClipOp.Difference) {  
-               // Wide soft smoke-lit halo strictly outside the played dial arc  
-               drawArc(  
-                   brush = cache.haloBrush!!,  
-                   startAngle = -180f,  
-                   sweepAngle = sweepDeg,  
-                   useCenter = false,  
-                   topLeft = topLeft,  
-                   size = arcSize,  
-                   style = haloStroke,  
-               )  
-
-               // Crisp luminous outer rim along the played dial edge  
-               drawArc(  
-                   brush = cache.rimBrush!!,  
-                   startAngle = -180f,  
-                   sweepAngle = sweepDeg,  
-                   useCenter = false,  
-                   topLeft = topLeft,  
-                   size = arcSize,  
-                   style = rimStroke,  
-               )  
-
-               // Wispy glowing mist source right outside the active progress tip  
-               val headAngle = PI.toFloat() * (1f - frac)  
-               val headTip = Offset(  
-                   x = pivot.x + cos(headAngle) * tipOffset,  
-                   y = pivot.y - sin(headAngle) * tipOffset,  
-               )  
-               drawCircle(  
-                   brush = Brush.radialGradient(  
-                       colors = listOf(  
-                           Color.White.copy(alpha = 0.75f),  
-                           p3.copy(alpha = 0.45f),  
-                           p1.copy(alpha = 0.16f),  
-                           Color.Transparent,  
-                       ),  
-                       center = headTip,  
-                       radius = orbRadius,  
-                   ),  
-                   radius = orbRadius,  
-                   center = headTip,  
-               )  
-           }  
-       }  
-   },
-
-  )
   }
 
 // ---------------------------------------------------------------------------
