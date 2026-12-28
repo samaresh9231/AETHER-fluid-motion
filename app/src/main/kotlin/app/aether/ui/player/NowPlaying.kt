@@ -180,6 +180,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
 import app.aether.core.designsystem.component.litDrop
 import app.aether.core.designsystem.component.DragState
@@ -2242,21 +2243,21 @@ density = pow(density, 1.22);
 
 // Played-arc emission mask that naturally billows wider as smoke ascends  
 float angularSpread = 0.05 + rNorm * 0.36;  
-float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);  
+float playedMask = 1.0 - thunderSmoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);  
 
 // Denser active smoke plume curling up from the current playhead tip  
 float headAngle = 3.14159265 * (1.0 - iProgress);  
 float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);  
 float2 headDelta = fragCoord - headPos;  
 float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;  
-float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);  
+float headPlume = exp(-headDist * headDist * 5.8) * thunderSmoothstep(0.0, 0.035, iProgress);  
 
 // Smooth vertical/radial dissipation toward the top of the player  
-float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));  
-float edgeFeather = smoothstep(0.0, 2.0, outDist);  
+float radialFade = exp(-rNorm * 1.32) * (1.0 - thunderSmoothstep(0.80, 1.08, rNorm));  
+float edgeFeather = thunderSmoothstep(0.0, 2.0, outDist);  
 
 // Luminous rim scattering hugging strictly outside the played edge of the dial  
-float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));  
+float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - thunderSmoothstep(iProgress - 0.01, iProgress + 0.035, arcT));  
 
 float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);  
 float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather, 0.0, 0.88);  
@@ -2626,11 +2627,10 @@ fun ThorEntryThunder(
     }
 
     val p = progress.value
-    if (p >= 0.999f) return
 
     val seed = remember(trackId) { trackId.hashCode() }
-    val bolt = remember(seed) { buildBolt(seed) }
-    val sparks = remember(seed) { buildSparks(seed) }
+    val bolt = remember(seed) { buildThunderBolt(seed) }
+    val sparks = remember(seed) { buildThunderSparks(seed) }
     val shader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(THUNDER_AGSL) }.getOrNull()
@@ -2640,13 +2640,14 @@ fun ThorEntryThunder(
     }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
     val cloudLayer = rememberGraphicsLayer()
+    if (p >= 0.999f) return
 
     // Envelope curves -------------------------------------------------------
-    val skyFlash = pulse(p, 0f, 0.10f) * 0.55f + pulse(p, 0.16f, 0.30f) * 0.35f
-    val strike = smoothstep(0.04f, 0.17f, p)              // bolt grows downward
-    val boltLife = (1f - smoothstep(0.34f, 0.72f, p)) * flicker(p)
-    val impact = pulse(p, 0.15f, 0.42f)
-    val cloud = (1f - smoothstep(0.45f, 0.92f, p)) * smoothstep(0f, 0.08f, p)
+    val skyFlash = thunderPulse(p, 0f, 0.10f) * 0.55f + thunderPulse(p, 0.16f, 0.30f) * 0.35f
+    val strike = thunderSmoothstep(0.04f, 0.17f, p)              // bolt grows downward
+    val boltLife = (1f - thunderSmoothstep(0.34f, 0.72f, p)) * thunderFlicker(p)
+    val impact = thunderPulse(p, 0.15f, 0.42f)
+    val cloud = (1f - thunderSmoothstep(0.45f, 0.92f, p)) * thunderSmoothstep(0f, 0.08f, p)
 
     Canvas(modifier) {
         val w = size.width
@@ -2694,18 +2695,18 @@ fun ThorEntryThunder(
 
         // 3) Branching lightning -------------------------------------------
         if (boltLife > 0.003f && strike > 0.001f) {
-            drawBolt(bolt.trunk, w, h, strike, boltLife, primary, highlight, widthScale = 1f)
+            drawThunderBolt(bolt.trunk, w, h, strike, boltLife, primary, highlight, widthScale = 1f)
             bolt.branches.forEachIndexed { i, branch ->
-                val branchLife = boltLife * (1f - smoothstep(0.22f, 0.5f, p)) * (0.55f + 0.07f * i)
+                val branchLife = boltLife * (1f - thunderSmoothstep(0.22f, 0.5f, p)) * (0.55f + 0.07f * i)
                 if (branchLife > 0.003f) {
-                    drawBolt(branch, w, h, strike, branchLife, secondary, highlight, widthScale = 0.45f)
+                    drawThunderBolt(branch, w, h, strike, branchLife, secondary, highlight, widthScale = 0.45f)
                 }
             }
         }
 
         // 4) Impact flash + shockwave --------------------------------------
         if (impact > 0.003f) {
-            val flashR = w * (0.22f + 0.55f * smoothstep(0.15f, 0.42f, p))
+            val flashR = w * (0.22f + 0.55f * thunderSmoothstep(0.15f, 0.42f, p))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -2721,7 +2722,7 @@ fun ThorEntryThunder(
                 center = impactPoint,
                 blendMode = BlendMode.Screen,
             )
-            val ringT = smoothstep(0.16f, 0.62f, p)
+            val ringT = thunderSmoothstep(0.16f, 0.62f, p)
             if (ringT in 0.001f..0.999f) {
                 val ringR = w * (0.06f + 0.62f * ringT)
                 drawCircle(
@@ -2754,9 +2755,9 @@ fun ThorEntryThunder(
                 val alpha = (1f - t).pow(1.4f) * twinkle
                 if (alpha <= 0.01f) return@forEach
                 val col = when {
-                    t < 0.25f -> lerpColor(Color.White, highlight, t / 0.25f)
-                    t < 0.6f -> lerpColor(highlight, primary, (t - 0.25f) / 0.35f)
-                    else -> lerpColor(primary, secondary, (t - 0.6f) / 0.4f)
+                    t < 0.25f -> thunderLerpColor(Color.White, highlight, t / 0.25f)
+                    t < 0.6f -> thunderLerpColor(highlight, primary, (t - 0.25f) / 0.35f)
+                    else -> thunderLerpColor(primary, secondary, (t - 0.6f) / 0.4f)
                 }
                 val r = s.radius * (1f - 0.55f * t)
                 // Halo then hot core: reads as a real ember, not a dot.
@@ -2776,7 +2777,7 @@ fun ThorEntryThunder(
         }
 
         // 6) Edge vignette pulse --------------------------------------------
-        val vignette = pulse(p, 0.12f, 0.55f)
+        val vignette = thunderPulse(p, 0.12f, 0.55f)
         if (vignette > 0.003f) {
             drawRect(
                 brush = Brush.radialGradient(
@@ -2795,12 +2796,12 @@ fun ThorEntryThunder(
 // Procedural bolt geometry (normalised 0..1 space, scaled at draw time)
 // ---------------------------------------------------------------------------
 
-private class BoltGeometry(val trunk: List<Offset>, val branches: List<List<Offset>>)
+private class ThunderBoltGeometry(val trunk: List<Offset>, val branches: List<List<Offset>>)
 
-private fun buildBolt(seed: Int): BoltGeometry {
+private fun buildThunderBolt(seed: Int): ThunderBoltGeometry {
     val rnd = Random(seed)
     val topX = 0.5f + (rnd.nextFloat() - 0.5f) * 0.16f
-    val trunk = displace(
+    val trunk = thunderDisplace(
         start = Offset(topX, -0.04f),
         end = Offset(0.5f, 0.38f),
         roughness = 0.085f,
@@ -2811,19 +2812,19 @@ private fun buildBolt(seed: Int): BoltGeometry {
     val branchCount = 5 + rnd.nextInt(3)
     repeat(branchCount) {
         val at = 0.25f + rnd.nextFloat() * 0.6f
-        val origin = pointAlong(trunk, at)
+        val origin = thunderPointAlong(trunk, at)
         val dir = if (rnd.nextBoolean()) 1f else -1f
         val end = Offset(
             (origin.x + dir * (0.14f + rnd.nextFloat() * 0.24f)).coerceIn(0.02f, 0.98f),
             (origin.y + 0.10f + rnd.nextFloat() * 0.20f).coerceAtMost(0.72f),
         )
-        branches += displace(origin, end, roughness = 0.05f, depth = 5, rnd = rnd)
+        branches += thunderDisplace(origin, end, roughness = 0.05f, depth = 5, rnd = rnd)
     }
-    return BoltGeometry(trunk, branches)
+    return ThunderBoltGeometry(trunk, branches)
 }
 
 /** Midpoint displacement: the classic fractal lightning channel. */
-private fun displace(start: Offset, end: Offset, roughness: Float, depth: Int, rnd: Random): List<Offset> {
+private fun thunderDisplace(start: Offset, end: Offset, roughness: Float, depth: Int, rnd: Random): List<Offset> {
     var points = listOf(start, end)
     var amp = roughness
     repeat(depth) {
@@ -2843,13 +2844,13 @@ private fun displace(start: Offset, end: Offset, roughness: Float, depth: Int, r
     return points
 }
 
-private fun pointAlong(points: List<Offset>, t: Float): Offset {
+private fun thunderPointAlong(points: List<Offset>, t: Float): Offset {
     if (points.isEmpty()) return Offset(0.5f, 0.2f)
     val idx = (t.coerceIn(0f, 1f) * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
     return points[idx]
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBolt(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawThunderBolt(
     points: List<Offset>,
     w: Float,
     h: Float,
@@ -2889,7 +2890,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBolt(
 // Sparks
 // ---------------------------------------------------------------------------
 
-private class Spark(
+private class ThunderThunderSpark(
     val vx: Float,
     val vy: Float,
     val radius: Float,
@@ -2898,13 +2899,13 @@ private class Spark(
     val phase: Float,
 )
 
-private fun buildSparks(seed: Int): List<Spark> {
+private fun buildThunderSparks(seed: Int): List<ThunderSpark> {
     val rnd = Random(seed * 31 + 7)
     return List(240) {
         val angle = rnd.nextFloat() * PI.toFloat() * 2f
         // Bias upward/outward like a strike throwing embers off the cover.
         val speed = 0.25f + rnd.nextFloat().pow(1.6f) * 1.15f
-        Spark(
+        ThunderSpark(
             vx = cos(angle) * speed,
             vy = sin(angle) * speed * 0.72f - 0.35f,
             radius = 0.9f + rnd.nextFloat() * 2.4f,
@@ -2919,19 +2920,19 @@ private fun buildSparks(seed: Int): List<Spark> {
 // Small math helpers
 // ---------------------------------------------------------------------------
 
-private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+private fun thunderSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
 
-private fun pulse(x: Float, start: Float, end: Float): Float {
+private fun thunderPulse(x: Float, start: Float, end: Float): Float {
     if (x <= start || x >= end) return 0f
     val t = (x - start) / (end - start)
     return sin(t * PI.toFloat()).pow(1.5f)
 }
 
 /** Real lightning restrikes: brightness stutters instead of fading smoothly. */
-private fun flicker(p: Float): Float {
+private fun thunderFlicker(p: Float): Float {
     val base = 0.82f + 0.18f * sin(p * 140f)
     val restrike = when {
         p in 0.20f..0.24f -> 1.25f
@@ -2941,7 +2942,7 @@ private fun flicker(p: Float): Float {
     return (base * restrike).coerceAtMost(1.2f)
 }
 
-private fun lerpColor(a: Color, b: Color, t: Float): Color {
+private fun thunderLerpColor(a: Color, b: Color, t: Float): Color {
     val k = t.coerceIn(0f, 1f)
     return Color(
         red = a.red + (b.red - a.red) * k,
@@ -3005,7 +3006,7 @@ half4 main(float2 fragCoord) {
         fbm(p * 3.0 + 2.4 * q + float2(8.3, 2.8) - iTime * 0.14)
     );
     float cloud = fbm(p * 3.2 + 2.6 * r);
-    float topMask = 1.0 - smoothstep(0.05, 0.85, uv.y);
+    float topMask = 1.0 - thunderSmoothstep(0.05, 0.85, uv.y);
     float density = clamp(cloud * 1.25 - 0.18, 0.0, 1.0) * topMask;
 
     // Volumetric light: glow radiating from the impact point, scattered
