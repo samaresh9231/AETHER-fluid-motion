@@ -393,6 +393,7 @@ import kotlin.random.Random
   dialPivotY = stage.dialPivotY,
   palette = smokePalette,
   running = shown && state.isPlaying && !still && !lyricsUp,
+  now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
   modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) },
   )
   // Thor-entry thunder: strikes in the cover's colours on every song change.
@@ -1967,6 +1968,9 @@ return drag
 /** How many moments of the music the ripple remembers, at sixty a second. */
 private const val RippleLength = 64
 
+/** How many marks the ripple has round the half dial. */
+private const val RippleMarks = 120
+
 /**
  * A second ring of marks just outside the dial's, driven by the player's own meter: each beat leaves
  * the hand and travels round the dial both ways, in the cover's colour. Only what's measured is drawn:
@@ -2023,24 +2027,40 @@ private fun LivingDial(
     val head = newest
     if (durationMs <= 0L) return@Canvas
     val pivot = Offset(size.width / 2f, dialPivotY.toPx())
-    val inner = dialRadius.toPx() + 3.dp.toPx()
-    // The housing's inner arc is 18 dp outside the marks: the longest ripple stops short of it.
-    val reach = 13.dp.toPx()
-    val hand = (position.value.toFloat() / durationMs).coerceIn(0f, 1f) * 60f
-    val color = palette.highlight
-    for (i in 0..60) {
+    val inner = dialRadius.toPx() + 3.5.dp.toPx()
+    // The housing's inner arc is 18 dp outside the marks: the longest ripple and its tip stop short of it.
+    val reach = 12.dp.toPx()
+    val hand = (position.value.toFloat() / durationMs).coerceIn(0f, 1f) * RippleMarks
+    val low = palette.primary
+    val high = palette.highlight
+    // Between two remembered moments, so the wave slides along the marks and doesn't step.
+    fun heard(ago: Float): Float {
+      val whole = ago.toInt()
+      val part = ago - whole
+      val a = history[(head - whole).mod(RippleLength)]
+      val b = history[(head - whole - 1).mod(RippleLength)]
+      return a + (b - a) * part
+    }
+    for (i in 0..RippleMarks) {
       val distance = abs(i - hand)
-      val v = history[(head - distance.toInt()).mod(RippleLength)] * (1f - distance / 90f)
-      if (v < 0.03f) continue
-      val a = PI.toFloat() * (1f - i / 60f)
+      val ago = (distance * 0.5f).coerceAtMost(RippleLength - 6f)
+      // Averaged over a few moments: a rounded swell with no single spikes.
+      val wave = heard(ago) * 0.4f + heard(ago + 1f) * 0.3f + heard(ago + 2f) * 0.2f + heard(ago + 3f) * 0.1f
+      val v = (wave * (1f - distance / (RippleMarks * 1.5f))).coerceIn(0f, 1f)
+      val a = PI.toFloat() * (1f - i / RippleMarks.toFloat())
       val dir = Offset(cos(a), -sin(a))
+      val tone = androidx.compose.ui.graphics.lerp(low, high, v)
+      val played = if (i <= hand) 1f else 0.55f
+      val end = inner + 1.dp.toPx() + reach * v
       drawLine(
-        color.copy(alpha = 0.25f + 0.7f * v),
+        tone.copy(alpha = (0.22f + 0.70f * v) * played),
         pivot + dir * inner,
-        pivot + dir * (inner + reach * v),
-        strokeWidth = 2.dp.toPx(),
+        pivot + dir * end,
+        strokeWidth = 1.4.dp.toPx(),
         cap = StrokeCap.Round,
       )
+      // A bead floating just off the taller marks.
+      if (v > 0.12f) drawCircle(high.copy(alpha = v * played), 1.dp.toPx(), pivot + dir * (end + 2.5.dp.toPx()))
     }
   }
 }
@@ -2247,7 +2267,9 @@ alpha = 1f,
   uniform float2 iResolution;
   uniform float iTime;
   uniform float iProgress;
-  uniform float2 iPivot;
+uniform float iPuffAge;
+uniform float iPuff;
+uniform float2 iPivot;
   uniform float iDialRadius;
   uniform float3 iColor1;
   uniform float3 iColor2;
@@ -2316,51 +2338,64 @@ float rNorm = outDist / max(maxSpan - iDialRadius, 1.0);
 float scale = max(min(iResolution.x, iResolution.y), 1.0);  
 float2 uv = (fragCoord - float2(iPivot.x, iPivot.y - iDialRadius)) / scale;  
 
-// Smoke rises slowly and spreads as it climbs: the pattern is stretched less the higher it is.
-float2 radialDir = d / max(dist, 1.0);
-float2 flowUv = uv * (2.6 - 0.9 * clamp(rNorm, 0.0, 1.0));
-flowUv.y += iTime * 0.16;
-flowUv -= radialDir * (iTime * 0.035);
+// Buoyant upward rise + gentle radial drift outward from the dial rim  
+float2 radialDir = d / max(dist, 1.0);  
+float2 flowUv = uv * 2.30;  
+flowUv.y += iTime * 0.23;  
+flowUv -= radialDir * (iTime * 0.085);  
 
-// Domain warping for slow curls; both layers keep evolving, so shapes fold instead of sliding.
-float2 q = float2(
-    fbm4(flowUv + float2(0.0, 0.05) * iTime),
-    fbm4(flowUv + float2(5.2, 1.3) - float2(0.04, 0.0) * iTime)
-);
-float2 r = float2(
-    fbm4(flowUv + 2.1 * q + float2(1.7, 9.2) + float2(0.07, 0.09) * iTime),
-    fbm4(flowUv + 2.1 * q + float2(8.3, 2.8) + float2(-0.06, 0.08) * iTime)
-);
-float f = fbm(flowUv + 2.3 * r);
-float wisps = fbm4(flowUv * 1.9 + 1.7 * r + float2(0.0, iTime * 0.09));
-// A wide, soft threshold: no hard-edged clumps.
-float density = smoothstep(0.24, 0.82, f * 0.72 + wisps * 0.28);
+// Double domain warping for curling wisps, billowy clouds, and natural turbulence  
+float2 q = float2(  
+    fbm4(flowUv),  
+    fbm4(flowUv + float2(5.2, 1.3))  
+);  
+float2 r = float2(  
+    fbm4(flowUv + 2.35 * q + float2(1.7, 9.2) + float2(0.13, 0.18) * iTime),  
+    fbm4(flowUv + 2.35 * q + float2(8.3, 2.8) + float2(-0.10, 0.15) * iTime)  
+);  
+float f = fbm(flowUv + 2.55 * r);  
 
-float angularSpread = 0.14 + rNorm * 0.42;
-float playedMask = 1.0 - smoothstep(iProgress - 0.08, iProgress + angularSpread, arcT);
+// Fine wispy tendrils layered over the soft volumetric haze  
+float wisps = fbm4(flowUv * 2.15 + 1.85 * r + float2(0.0, iTime * 0.16));  
+float density = clamp(f * 0.70 + wisps * 0.42 - 0.16, 0.0, 1.0);  
+density = pow(density, 1.22);  
 
-float headAngle = 3.14159265 * (1.0 - iProgress);
-float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);
-float2 headDelta = fragCoord - headPos;
-float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;
-float headPlume = exp(-headDist * headDist * 4.0) * smoothstep(0.0, 0.035, iProgress);
+// Played-arc emission mask that naturally billows wider as smoke ascends  
+float angularSpread = 0.05 + rNorm * 0.36;  
+float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);  
 
-float radialFade = exp(-rNorm * 1.5) * (1.0 - smoothstep(0.70, 1.10, rNorm));
-// Thins out towards the dial, with no bright or hard edge against it.
-float edgeFeather = smoothstep(0.0, scale * 0.07, outDist);
+// Denser active smoke plume curling up from the current playhead tip  
+float headAngle = 3.14159265 * (1.0 - iProgress);  
+float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);  
+float2 headDelta = fragCoord - headPos;  
+float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;  
+float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);  
 
-float smokeBody = (playedMask * radialFade * 0.90 + headPlume * 0.35) * (0.08 + 0.92 * density);
-float totalAlpha = clamp(smokeBody * edgeFeather * 0.82, 0.0, 0.70);
-// A grain of noise under one colour step, so the soft gradients don't band.
-totalAlpha = clamp(totalAlpha + (hash21(fragCoord) - 0.5) / 255.0 * step(0.004, totalAlpha), 0.0, 1.0);
+// Smooth vertical/radial dissipation toward the top of the player  
+float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));  
+float edgeFeather = smoothstep(0.0, 2.0, outDist);  
 
-// Smoke is lit, not a light: the cover's colour, greyed, a little paler where it is thick.
-float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));
-float grey = dot(baseCol, float3(0.299, 0.587, 0.114));
-float3 smokeCol = mix(baseCol, float3(grey), 0.28);
-float3 finalRgb = mix(smokeCol * 0.72, mix(smokeCol, iColor3, 0.45), clamp(density * 0.75 + r.x * 0.35, 0.0, 1.0));
+// Luminous rim scattering hugging strictly outside the played edge of the dial  
+float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));  
+
+float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);  
+float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather, 0.0, 0.88);  
+
+// A bass hit blows one billow off the rim: it travels out, widens and thins away.
+float puffAt = 0.02 + 0.55 * (1.0 - exp(-iPuffAge * 2.6));
+float puffBand = (rNorm - puffAt) / (0.07 + 0.16 * iPuffAge);
+float puff = iPuff * exp(-puffBand * puffBand) * exp(-iPuffAge * 2.2) * smoothstep(0.0, 0.08, iPuffAge);
+float puffMask = 1.0 - smoothstep(iProgress, iProgress + angularSpread + 0.10, arcT);
+totalAlpha = clamp(totalAlpha + puff * puffMask * (0.20 + 0.95 * density) * edgeFeather, 0.0, 0.90);
+
+// Multi-tone volumetric shading driven by the song cover palette  
+float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));  
+float3 wispCol = mix(baseCol, iColor3, clamp(r.x * 0.80 + wisps * 0.48, 0.0, 1.0));  
+float innerGlow = clamp(rimScatter * 0.85 + pow(density, 2.0) * 0.38, 0.0, 1.0);  
+float3 finalRgb = mix(wispCol, mix(iColor3, float3(1.0), 0.30), innerGlow * 0.52);  
 
 return half4(clamp(finalRgb, 0.0, 1.0) * totalAlpha, totalAlpha);
+
 }
 """
 
@@ -2397,11 +2432,21 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
   dialPivotY: Dp,
   palette: AnimatedSmokePalette,
   running: Boolean,
+  now: () -> Long?,
   modifier: Modifier = Modifier,
   ) {
   val reduce = LocalReduceMotion.current
   var clock by remember { mutableFloatStateOf(0f) }
   val dialMask = remember { Path() }
+  val readNow by rememberUpdatedState(now)
+  // The last bass hit: how long ago (seconds) and how hard.
+  var puffAge by remember { mutableFloatStateOf(9f) }
+  var puffForce by remember { mutableFloatStateOf(0f) }
+
+  DisposableEffect(running, reduce) {
+    val watch = if (running && !reduce) LiveLevels.watch() else null
+    onDispose { watch?.close() }
+  }
   val smokeLayer = rememberGraphicsLayer()
   val smokeShader = remember {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2417,11 +2462,25 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
   LaunchedEffect(running, reduce) {
   if (!running || reduce) return@LaunchedEffect
   var last = withFrameNanos { it }
+  var usual = 0f
+  var peak = 0.05f
+  var before = 0f
   while (true) {
   val now = withFrameNanos { it }
   val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
   last = now
   clock += dt
+  puffAge += dt
+  val at = readNow()
+  val low = (if (at == null) -1f else LiveLevels.bass(at)).coerceAtLeast(0f)
+  peak = max(max(low, peak - dt * 0.05f), 0.05f)
+  // A heavy hit: rising, well above what's usual, and near the loudest lately.
+  if (low > before && low > usual * 1.35f && low > peak * 0.65f && puffAge > 0.32f) {
+    puffAge = 0f
+    puffForce = (low / peak).coerceIn(0f, 1f)
+  }
+  usual += (low - usual) * (dt * 3f)
+  before = low
   }
   }
 
@@ -2452,7 +2511,9 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
        smokeLayer.record(size = androidx.compose.ui.unit.IntSize(lowW, lowH)) {  
            smokeShader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())  
            smokeShader.setFloatUniform("iTime", clock)  
-           smokeShader.setFloatUniform("iProgress", frac)  
+           smokeShader.setFloatUniform("iProgress", frac)
+           smokeShader.setFloatUniform("iPuffAge", puffAge)
+           smokeShader.setFloatUniform("iPuff", puffForce)  
            smokeShader.setFloatUniform("iPivot", pivot.x * sx, pivot.y * sy)  
            smokeShader.setFloatUniform("iDialRadius", safeRadius * sx + 1.25f)  
            smokeShader.setFloatUniform("iColor1", p1.red, p1.green, p1.blue)  
@@ -2493,7 +2554,8 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
                val puffRadius = (fullH * puff.heightFactor * 0.36f).coerceAtLeast(1f)  
                val center = Offset(bx + driftX, by - puffRadius * (0.45f + rise * 0.55f))  
                val mainCol = if (puff.useSecondary) p2 else p1  
-               val peak = (0.24f * reveal * (1f - rise * 0.45f)).coerceIn(0f, 0.28f)  
+               val blow = puffForce * exp(-puffAge * 3f)
+               val peak = (0.24f * reveal * (1f - rise * 0.45f) * (1f + blow)).coerceIn(0f, 0.45f)  
                scale(scaleX = puff.widthFactor, scaleY = 1.38f, pivot = center) {  
                    drawCircle(  
                        brush = Brush.radialGradient(  
