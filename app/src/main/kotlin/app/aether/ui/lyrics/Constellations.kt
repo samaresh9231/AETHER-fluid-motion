@@ -199,7 +199,7 @@ fun LyricsStage(
         }
         val credit = when (words) {
             is Words.Timed -> "Words: ${words.credit}" + when {
-                words.estimated -> "  ·  timed by AETHER"
+                words.estimated -> "  ·  timed by VoidBeat"
                 words.lines.any { it.words.isNotEmpty() } -> "  ·  word by word"
                 else -> ""
             }

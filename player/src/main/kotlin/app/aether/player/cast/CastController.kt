@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
  * Everything here is main-thread, like the router it wraps.
  */
 object CastController {
-    private const val TAG = "AETHER cast"
+    private const val TAG = "VoidBeat cast"
 
     /** How long after a session ends the phone's route is put back: past the router's own fallback. */
     private const val RESTORE_AFTER_MS = 400L

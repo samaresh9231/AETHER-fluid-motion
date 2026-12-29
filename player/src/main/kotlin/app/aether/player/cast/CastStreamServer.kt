@@ -43,10 +43,10 @@ class CastStreamServer private constructor(
 ) : NanoHTTPD(address, 0) {
 
     private val wakeLock = context.getSystemService(PowerManager::class.java)
-        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AETHER:Cast")
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VoidBeat:Cast")
     @Suppress("DEPRECATION")
     private val wifiLock = context.getSystemService(WifiManager::class.java)
-        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AETHER:Cast")
+        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "VoidBeat:Cast")
 
     /** What's published, by its path; the oldest let go once there are more than [KEPT]. */
     private val published = object : LinkedHashMap<String, CastSource>(16, 0.75f, false) {
