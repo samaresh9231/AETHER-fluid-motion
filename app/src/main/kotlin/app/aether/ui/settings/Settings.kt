@@ -98,6 +98,7 @@ fun SettingsScreen() {
         }
     }
     val haptics by settings.haptics.collectAsStateWithLifecycle()
+    val shake by app.aether.ShakeSkip.on.collectAsStateWithLifecycle()
     val reduce by settings.reduceMotion.collectAsStateWithLifecycle()
     val efficient by settings.efficient.collectAsStateWithLifecycle()
     val artwork by settings.artwork.collectAsStateWithLifecycle()
@@ -276,6 +277,7 @@ fun SettingsScreen() {
         item {
             Section("V", "Feel") {
                 Toggle("Haptics", "A light touch you can feel on the actions that matter.", haptics) { settings.setHaptics(!haptics) }
+                Toggle("Shake to skip", "Chop the phone twice, quickly, to go to the next song, while AETHER is open and playing.", shake) { app.aether.ShakeSkip.set(context, !shake) }
                 Toggle("Reduce motion", "No stretch, ripples or drifting. Also follows your phone's setting.", reduce) { settings.setReduceMotion(!reduce) }
                 Toggle("Full screen", "Android's bars hidden, the clock above and the keys below, so the page has the whole screen. A swipe from the edge brings them for a moment.", fullScreen) { settings.setFullScreen(!fullScreen) }
                 Choice(
