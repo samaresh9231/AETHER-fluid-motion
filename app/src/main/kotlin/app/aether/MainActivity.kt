@@ -11,7 +11,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioManager
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -47,7 +54,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.aether.core.designsystem.art.AmbientColors
 import app.aether.core.designsystem.art.rememberPicture
 import app.aether.core.designsystem.component.Strapline
@@ -61,6 +70,8 @@ import app.aether.ui.AetherRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -70,11 +81,50 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 class MainActivity : ComponentActivity() {
     private var updateCheck: Job? = null
     private val volume = VolumeState()
+
+    /**
+     * Two quick chops, as for Motorola's torch, skip to the next song; only while one is playing.
+     * A chop is a sharp push along one of the phone's axes, and both have to be along the same one.
+     */
+    private val shakes = object : SensorEventListener {
+        private var first = 0L
+        private var skipped = 0L
+        private var axis = -1
+
+        override fun onSensorChanged(event: SensorEvent) {
+            val (x, y, z) = event.values
+            if (sqrt(x * x + y * y + z * z) < ChopForce) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - skipped < 1_500) return
+            val along = when (maxOf(abs(x), abs(y), abs(z))) {
+                abs(x) -> 0
+                abs(y) -> 1
+                else -> 2
+            }
+            val since = now - first
+            // One chop starts and stops hard: what comes this soon after is still the first one.
+            if (since < 250) return
+            if (since > 900 || along != axis) {
+                first = now
+                axis = along
+                return
+            }
+            val container = (application as AetherApp).container
+            if (!container.playback.state.value.isPlaying) return
+            first = 0L
+            skipped = now
+            container.playback.next()
+            if (container.settings.haptics.value) window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     /**
      * The volume keys, while a song is loaded and AETHER is on screen: our rings instead of Android's
@@ -130,6 +180,22 @@ class MainActivity : ComponentActivity() {
         // edge shows them for a moment. The pages keep the room the bars take, so nothing moves under
         // the camera or jumps when they come and go.
         lifecycleScope.launch { container.settings.fullScreen.collect(::applyFullScreen) }
+        // The motion sensor is read only while the switch is on and AETHER is in front.
+        ShakeSkip.load(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val sensors = getSystemService(SensorManager::class.java)
+                try {
+                    ShakeSkip.on.collect { on ->
+                        sensors.unregisterListener(shakes)
+                        val motion = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+                        if (on && motion != null) sensors.registerListener(shakes, motion, SensorManager.SENSOR_DELAY_GAME)
+                    }
+                } finally {
+                    sensors.unregisterListener(shakes)
+                }
+            }
+        }
         // Every screen paints its own black from its first frame; the window's black beneath it was
         // one more full screen of paint on every frame. It stays for the splash, then goes.
         window.decorView.post { window.setBackgroundDrawable(null) }
@@ -244,6 +310,9 @@ class MainActivity : ComponentActivity() {
 
         /** Per process: coming back to a running app never replays the boot. */
         private var booted = false
+
+        /** How sharp a chop has to be, in m/s² beyond gravity. Lower is easier to set off. */
+        private const val ChopForce = 17f
 
         /** Long enough for the boot film and the first room to have the screen to themselves. */
         private const val UpdateCheckAfterMs = 6_000L
@@ -406,5 +475,22 @@ private fun VolumeRings(container: Container, volume: VolumeState, audio: AudioM
             )
         }
         Strapline("Drag up or down", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp))
+    }
+}
+
+/** The listener's Shake to skip switch, in Settings. Off until turned on. */
+object ShakeSkip {
+    private const val File = "shake"
+    private const val Key = "skip"
+    private val _on = MutableStateFlow(false)
+    val on = _on.asStateFlow()
+
+    fun load(context: Context) {
+        _on.value = context.getSharedPreferences(File, Context.MODE_PRIVATE).getBoolean(Key, false)
+    }
+
+    fun set(context: Context, on: Boolean) {
+        context.getSharedPreferences(File, Context.MODE_PRIVATE).edit().putBoolean(Key, on).apply()
+        _on.value = on
     }
 }
