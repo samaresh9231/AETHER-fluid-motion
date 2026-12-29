@@ -639,10 +639,16 @@ class PlaybackService : MediaLibraryService() {
     /** The song the last suggestions were asked after: asked once a song, as it begins. */
     private var suggestedAfter: String? = null
 
+    /** The song the listener chose, which what AutoPlay adds stays like. */
+    private var anchor: Track? = null
+
+    /** What AutoPlay added itself: playing one of these doesn't move [anchor]. */
+    private val added = mutableSetOf<String>()
+
     /**
      * Keeps [SuggestAhead] songs waiting after the one playing, asking its catalogue for what follows
-     * it whenever fewer are left. Seeded on the song playing now, so what's suggested moves with the
-     * music; never a song already queued, nor the same recording as another upload of it, nor more
+     * it whenever fewer are left. Seeded on the song the listener chose ([anchor]), so what's
+     * suggested stays like it; on the song playing once that radio has nothing new. Never a song already queued, nor the same recording as another upload of it, nor more
      * than a few by any one artist ([Station]). Run as each song begins, here in the engine (not on a
      * screen), so a long listen with the app closed never runs dry; never while the queue repeats.
      */
@@ -653,16 +659,32 @@ class PlaybackService : MediaLibraryService() {
         if (songsAhead(p) >= SuggestAhead) return
         if (suggestedAfter == current.id.value || suggestJob?.isActive == true) return
         suggestedAfter = current.id.value
+        // A queue without the anchor is a new one; a song AutoPlay didn't add is the listener's own.
+        if ((0 until p.mediaItemCount).none { p.getMediaItemAt(it).mediaId == anchor?.id?.value }) {
+            anchor = null
+            added.clear()
+        }
+        if (anchor == null || current.id.value !in added) anchor = current
+        val chosen = anchor ?: current
         suggestJob = scope.launch {
-            val suggested = runCatching { env.suggestionsAfter(current) }.getOrDefault(emptyList())
+            var seed = chosen
+            var suggested = runCatching { env.suggestionsAfter(seed) }.getOrDefault(emptyList())
+            val held = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).toTrack() }
+            if (seed.id != current.id && Station.extend(held, suggested, 1, seed = seed).isEmpty()) {
+                seed = current
+                suggested = runCatching { env.suggestionsAfter(seed) }.getOrDefault(emptyList())
+            }
             val now = player
             // The song moved on meanwhile: the next one asks for itself.
             if (now.currentMediaItem?.mediaId != current.id.value || now.repeatMode != Player.REPEAT_MODE_OFF) return@launch
             val room = SuggestAhead - songsAhead(now)
             if (room <= 0) return@launch
             val queued = (0 until now.mediaItemCount).mapNotNull { now.getMediaItemAt(it).toTrack() }
-            val fresh = Station.extend(queued, suggested, room, seed = current, preferVideos = current.kind != app.aether.core.model.MediaKind.SONG)
-            if (fresh.isNotEmpty()) now.addMediaItems(fresh.map { it.toMediaItem() })
+            val fresh = Station.extend(queued, suggested, room, seed = seed, preferVideos = seed.kind != app.aether.core.model.MediaKind.SONG)
+            if (fresh.isNotEmpty()) {
+                added += fresh.map { it.id.value }
+                now.addMediaItems(fresh.map { it.toMediaItem() })
+            }
         }
     }
 
