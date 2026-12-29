@@ -15,6 +15,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -953,6 +954,19 @@ private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = fal
   }
   prevLiked = liked
   }
+  // The primary transport gets a slow spectral orbit while music is playing.
+  // Reduced-motion mode keeps the ring visible but still.
+  val spectralSpin = remember { Animatable(0f) }
+  LaunchedEffect(playing, reduce) {
+  if (playing && !reduce) {
+  while (true) {
+  spectralSpin.animateTo(360f, tween(2600, easing = LinearEasing))
+  spectralSpin.snapTo(0f)
+  }
+  } else {
+  spectralSpin.snapTo(0f)
+  }
+  }
   val playPulse = remember { Animatable(0f) }
   var prevPlaying by remember { mutableStateOf(playing) }
   LaunchedEffect(playing) {
@@ -1047,6 +1061,26 @@ private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = fal
   radius = (size.minDimension * 0.32f + size.minDimension * 0.48f * pr).coerceAtLeast(1f),
   center = center,
   style = Stroke(width = 1.2.dp.toPx()),
+  )
+  }
+  // A fine rainbow rim around the play/pause key, rotating only when motion is allowed.
+  rotate(spectralSpin.value) {
+  drawCircle(
+  brush = Brush.sweepGradient(
+  listOf(
+  Color(0xFFFF4D6D),
+  Color(0xFFFFB84D),
+  Color(0xFFEAEC63),
+  Color(0xFF54E6A5),
+  Color(0xFF55C7FF),
+  Color(0xFF8B75FF),
+  Color(0xFFFF70C8),
+  Color(0xFFFF4D6D),
+  ),
+  ),
+  radius = size.minDimension * 0.455f,
+  center = center,
+  style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round),
   )
   }
   }
