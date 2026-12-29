@@ -11,13 +11,90 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import android.media.AudioManager
+import android.view.KeyEvent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.aether.core.designsystem.art.AmbientColors
+import app.aether.core.designsystem.art.rememberPicture
+import app.aether.core.designsystem.component.Strapline
+import app.aether.core.designsystem.component.Txt
+import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.Motion
+import app.aether.core.designsystem.theme.Sans
+import app.aether.player.LiveLevels
+import app.aether.player.cast.CastController
 import app.aether.ui.AetherRoot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 class MainActivity : ComponentActivity() {
     private var updateCheck: Job? = null
+    private val volume = VolumeState()
+
+    /**
+     * The volume keys, while a song is loaded and AETHER is on screen: our rings instead of Android's
+     * bar. A TV, a bit-perfect DAC and a phone call keep Android's own.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        if (!up && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event)
+        val playback = (application as AetherApp).container.playback.state.value
+        val audio = getSystemService(AudioManager::class.java)
+        if (playback.current == null || playback.bitPerfect || CastController.state.value.casting ||
+            audio.mode != AudioManager.MODE_NORMAL
+        ) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            volume.set(audio, audio.getStreamVolume(AudioManager.STREAM_MUSIC) + if (up) 1 else -1)
+        }
+        return true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -42,7 +119,13 @@ class MainActivity : ComponentActivity() {
         if (debug) listeningCheck(intent)
         // From the home-screen widget: the app opens on Now Playing.
         if (intent?.getBooleanExtra(EXTRA_NOW_PLAYING, false) == true) NowPlayingAsked.value = true
-        setContent { AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome) }
+        val audio = getSystemService(AudioManager::class.java)
+        setContent {
+            Box(Modifier.fillMaxSize()) {
+                AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome)
+                VolumeRings(container, volume, audio, systemReducesMotion)
+            }
+        }
         // Full screen (PODIUM's D-85): Android's bars hidden while the setting is on; a swipe from the
         // edge shows them for a moment. The pages keep the room the bars take, so nothing moves under
         // the camera or jumps when they come and go.
@@ -148,6 +231,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         updateCheck?.cancel()
+        volume.shown = false
         super.onStop()
     }
 
@@ -163,5 +247,164 @@ class MainActivity : ComponentActivity() {
 
         /** Long enough for the boot film and the first room to have the screen to themselves. */
         private const val UpdateCheckAfterMs = 6_000L
+    }
+}
+
+/** What the volume screen shows. */
+private class VolumeState {
+    var level by mutableIntStateOf(0)
+    var max by mutableIntStateOf(15)
+    var shown by mutableStateOf(false)
+    var held by mutableStateOf(false)
+    var touches by mutableIntStateOf(0)
+
+    fun set(audio: AudioManager, wanted: Int) {
+        val stream = AudioManager.STREAM_MUSIC
+        max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val target = wanted.coerceIn(0, max)
+        val before = audio.getStreamVolume(stream)
+        runCatching { audio.setStreamVolume(stream, target, 0) }
+        level = audio.getStreamVolume(stream)
+        // Android's loud-headphones warning only appears with its own panel.
+        if (target > before && level == before) {
+            runCatching { audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI) }
+        }
+        shown = true
+        touches++
+    }
+}
+
+/** Until a cover is read, and for a cover with no colour in it. */
+private val Silver = listOf(ComposeColor(0xFFFFFFFF), ComposeColor(0xFFD0D0D0), ComposeColor(0xFF9A9A9A), ComposeColor(0xFF7A7A7A))
+
+private const val Rings = 18
+
+/** The volume as rings of dots in the cover's own colours, lighting outward and pulsing with the bass. */
+@Composable
+private fun VolumeRings(container: Container, volume: VolumeState, audio: AudioManager, systemReducesMotion: Boolean) {
+    val playback by container.playback.state.collectAsStateWithLifecycle()
+    val reducePref by container.settings.reduceMotion.collectAsStateWithLifecycle()
+    val still = reducePref || systemReducesMotion
+
+    // The cover's colours, read as soon as the song changes so they're ready on the first key press.
+    val picture = rememberPicture(playback.current?.artwork?.url(200), 200, software = true)
+    var colors by remember { mutableStateOf(Silver) }
+    LaunchedEffect(picture) {
+        val cover = picture ?: return@LaunchedEffect
+        colors = withContext(Dispatchers.Default) { runCatching { AmbientColors.of(cover) }.getOrNull() }
+            ?.takeIf { it.size >= 4 } ?: Silver
+    }
+
+    LaunchedEffect(volume.touches, volume.held) {
+        if (volume.shown && !volume.held) {
+            delay(1_800)
+            volume.shown = false
+        }
+    }
+
+    val fade = animateFloatAsState(if (volume.shown) 1f else 0f, Motion.fluid<Float>(), label = "volumeFade")
+    val visible by remember { derivedStateOf { volume.shown || fade.value > 0.01f } }
+    if (!visible) return
+
+    val fill = animateFloatAsState(volume.level.toFloat() / volume.max, Motion.snappy<Float>(), label = "volumeFill")
+    var seconds by remember { mutableFloatStateOf(0f) }
+    var punch by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(still) {
+        if (still) return@LaunchedEffect
+        val watch = LiveLevels.watch()
+        try {
+            val start = withFrameNanos { it }
+            var usual = 0f
+            while (true) {
+                seconds = (withFrameNanos { it } - start) / 1_000_000_000f
+                // -1 where nothing is measured: the rings then only turn.
+                val bass = max(0f, LiveLevels.bass(container.playback.positionNow()))
+                usual = usual * 0.92f + bass * 0.08f
+                punch = max(((bass - usual) * 4f).coerceIn(0f, 1f), punch * 0.88f)
+            }
+        } finally {
+            watch.close()
+        }
+    }
+
+    val touch = if (!volume.shown) Modifier else Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            volume.held = true
+            var value = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+            volume.max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            var travel = 0f
+            var dragged = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                    val dy = change.positionChange().y
+                    change.consume()
+                    travel += abs(dy)
+                    if (travel > viewConfiguration.touchSlop) dragged = true
+                    value = (value - dy / (size.height * 0.6f) * volume.max).coerceIn(0f, volume.max.toFloat())
+                    val step = value.roundToInt()
+                    if (dragged && step != volume.level) volume.set(audio, step)
+                }
+                // A tap puts it away.
+                if (!dragged) volume.shown = false
+            } finally {
+                volume.held = false
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = fade.value.coerceIn(0f, 1f) }
+            .background(Ink.Black.copy(alpha = 0.94f))
+            .then(touch),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val centre = Offset(size.width / 2f, size.height * 0.55f)
+            // Sized to the screen, so the outer ring always fits.
+            val unit = min(min(size.width, size.height) / 390f, 2f * density)
+            val lit = fill.value.coerceIn(0f, 1f) * Rings
+            val t = seconds
+            val beat = punch
+            for (i in 0 until Rings) {
+                val on = (lit - i).coerceIn(0f, 1f)
+                val radius = (26f + i * 9.5f) * unit + beat * on * 9f * unit * sin(i * 0.8f + t * 3f)
+                val count = (radius / (3.2f * unit)).roundToInt().coerceAtLeast(1)
+                val turn = t * 0.12f * if (i % 2 == 0) -1f else 1f
+                val dots = List(count) { j ->
+                    val a = j.toFloat() / count * 2f * PI.toFloat() + turn
+                    Offset(centre.x + cos(a) * radius, centre.y + sin(a) * radius)
+                }
+                // From the centre out, through the cover's four colours.
+                val place = i / (Rings - 1f) * (colors.size - 1)
+                val from = place.toInt().coerceAtMost(colors.size - 2)
+                val colour = lerp(colors[from], colors[from + 1], place - from)
+                drawPoints(
+                    points = dots,
+                    pointMode = PointMode.Points,
+                    color = if (on > 0f) colour.copy(alpha = 0.3f + 0.7f * on) else Ink.Faint.copy(alpha = 0.6f),
+                    strokeWidth = (2f + on * (2.2f + beat * 1.4f)) * unit,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        Column(
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Strapline("Volume")
+            Txt(
+                "${(volume.level * 100f / volume.max).roundToInt()}",
+                TextStyle(fontFamily = Sans, fontWeight = FontWeight.W400, fontSize = 84.sp, lineHeight = 96.sp),
+            )
+        }
+        Strapline("Drag up or down", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp))
     }
 }
