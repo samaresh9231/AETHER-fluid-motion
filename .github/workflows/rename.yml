@@ -1,0 +1,59 @@
+name: Rename to VoidBeat
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Change the name
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, pathlib
+
+          NEW = "VoidBeat"
+          # Left alone: they hold names that saved music, update checks and servers go by.
+          KEEP = ("Http.kt", "Releases.kt", "KeptFiles.kt", "Mp4Tags.kt", "OggOpus.kt")
+          STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
+          NAME = re.compile(r'(?<!Music/)(?<!GHOSTxASR/)\b(?:AETHER|Aether)\b')
+
+          def rename(text):
+              return NAME.sub(NEW, re.sub(r'\b([Aa])n (?=AETHER\b)', r'\1 ', text))
+
+          files = subprocess.check_output(["git", "ls-files", "app/src/main", "core", "player/src/main", "sources"], text=True).splitlines()
+          changed = 0
+          for name in files:
+              path = pathlib.Path(name)
+              if "/src/main/" not in name or path.name in KEEP:
+                  continue
+              if path.suffix == ".kt":
+                  old = path.read_text(encoding="utf-8")
+                  new = STRING.sub(lambda m: m[0] if old[:m.start()].endswith("startsWith(") else rename(m[0]), old)
+              elif path.name == "AndroidManifest.xml":
+                  old = path.read_text(encoding="utf-8")
+                  new = old.replace('android:label="AETHER"', f'android:label="{NEW}"')
+              else:
+                  continue
+              if new != old:
+                  path.write_text(new, encoding="utf-8")
+                  changed += 1
+          print(f"Renamed in {changed} files")
+          PY
+
+      - name: Save and build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -am "Rename the app to VoidBeat"
+          git push
+          gh workflow run build.yml --ref "$GITHUB_REF_NAME"
