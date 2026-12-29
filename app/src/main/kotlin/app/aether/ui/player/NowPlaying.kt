@@ -572,6 +572,7 @@ import kotlin.random.Random
   onQueue = { queueSheet.show() },
   onMore = { actions.openMenu(track) },
   pullUp = Modifier.dragsOpen(queueSheet),
+  running = shown && !lyricsUp,
   )
   GlassCircle(
   Glyph.Previous,
@@ -940,6 +941,7 @@ private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = fal
   onQueue: () -> Unit,
   onMore: () -> Unit,
   pullUp: Modifier,
+  running: Boolean,
   ) {
   val actions = LocalActions.current
   val reduce = LocalReduceMotion.current
@@ -954,18 +956,24 @@ private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = fal
   }
   prevLiked = liked
   }
-  // The primary transport gets a slow spectral orbit while music is playing.
-  // Reduced-motion mode keeps the ring visible but still.
-  val spectralSpin = remember { Animatable(0f) }
-  LaunchedEffect(playing, reduce) {
-  if (playing && !reduce) {
-  while (true) {
-  spectralSpin.animateTo(360f, tween(2600, easing = LinearEasing))
-  spectralSpin.snapTo(0f)
-  }
-  } else {
-  spectralSpin.snapTo(0f)
-  }
+  // The play key's record: it turns while music plays, and its trail and shine come up
+  // with play and dim on pause.
+  var wavePhase by remember { mutableFloatStateOf(0f) }
+  val swell = remember { Animatable(0f) }
+  LaunchedEffect(playing, reduce, running) {
+      if (reduce || !running) {
+          swell.snapTo(if (playing) 1f else 0f)
+          return@LaunchedEffect
+      }
+      launch { swell.animateTo(if (playing) 1f else 0f, tween(700, easing = Motion.Editorial)) }
+      var last = withFrameNanos { it }
+      // Keeps moving while the waves settle, then asks for no more frames.
+      while (playing || swell.value > 0.001f) {
+          val now = withFrameNanos { it }
+          val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+          last = now
+          wavePhase = (wavePhase + dt * 2f * PI.toFloat() / 4.2f) % (2f * PI.toFloat())
+      }
   }
   val playPulse = remember { Animatable(0f) }
   var prevPlaying by remember { mutableStateOf(playing) }
@@ -1063,25 +1071,44 @@ private class RingKey(val glyph: Glyph, val label: String, val on: Boolean = fal
   style = Stroke(width = 1.2.dp.toPx()),
   )
   }
-  // A fine rainbow rim around the play/pause key, rotating only when motion is allowed.
-  rotate(spectralSpin.value) {
-  drawCircle(
-  brush = Brush.sweepGradient(
-  listOf(
-  Color(0xFFFF4D6D),
-  Color(0xFFFFB84D),
-  Color(0xFFEAEC63),
-  Color(0xFF54E6A5),
-  Color(0xFF55C7FF),
-  Color(0xFF8B75FF),
-  Color(0xFFFF70C8),
-  Color(0xFFFF4D6D),
-  ),
-  ),
-  radius = size.minDimension * 0.455f,
-  center = center,
-  style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round),
+  // Vinyl: fine grooves, two soft reflections turning with the record in the cover's
+  // colour, and the dial's red point riding the rim with a short trail.
+  val s = swell.value
+  val turn = wavePhase * 180f / PI.toFloat()
+  listOf(18f to 0.10f, 19.8f to 0.07f, 21.6f to 0.18f, 23.4f to 0.08f, 25f to 0.12f).forEach { (r, a) ->
+      drawCircle(Ink.White.copy(alpha = a), radius = r.dp.toPx(), style = Stroke(0.6.dp.toPx()))
+  }
+  val shine = palette.highlight
+  val sheen = Brush.sweepGradient(
+      0f to Color.Transparent,
+      0.12f to shine.copy(alpha = 0.90f),
+      0.24f to Color.Transparent,
+      0.50f to Color.Transparent,
+      0.62f to shine.copy(alpha = 0.55f),
+      0.74f to Color.Transparent,
+      1f to Color.Transparent,
   )
+  rotate(turn) {
+      listOf(19.8f, 21.6f, 23.4f, 25f).forEach { r ->
+          drawCircle(sheen, radius = r.dp.toPx(), alpha = 0.45f + 0.55f * s, style = Stroke(0.8.dp.toPx()))
+      }
+  }
+  val rim = 23.4.dp.toPx()
+  rotate(turn - 90f) {
+      for (k in 1..10) {
+          drawArc(
+              color = Ink.Signal.copy(alpha = 0.55f * (1f - k / 11f) * s),
+              startAngle = -k * 4f,
+              sweepAngle = 4f,
+              useCenter = false,
+              topLeft = Offset(center.x - rim, center.y - rim),
+              size = Size(rim * 2f, rim * 2f),
+              style = Stroke(1.2.dp.toPx()),
+          )
+      }
+      val spot = Offset(center.x + rim, center.y)
+      drawCircle(Ink.Signal.copy(alpha = 0.25f), radius = 3.4.dp.toPx(), center = spot)
+      drawCircle(Ink.Signal, radius = 1.7.dp.toPx(), center = spot)
   }
   }
   } else {
