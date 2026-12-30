@@ -174,6 +174,7 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
     }
 
     val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    val isLight = colors.isLight
     Box(
         modifier
             .fillMaxWidth()
@@ -181,31 +182,31 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             .then(
                 if (face) Modifier else Modifier
                     // Placed BEFORE liquidGlass so the song-change smoke escapes freely outside the pill
-                    .then(
-                        if (colors.isLight) Modifier else Modifier.drawWithContent {
-                            val p = burstProgress.value
-                            val bursting = !reduceMotion && p < 0.998f
-                            if (bursting) {
-                                drawSongChangeSmokeBurst(
-                                    progress = p,
-                                    seed = burstSeed,
-                                    palette = smokePalette,
-                                    shader = burstShader,
-                                    foregroundPass = false,
-                                )
-                            }
-                            drawContent()
-                            if (bursting && p < 0.85f) {
-                                drawSongChangeSmokeBurst(
-                                    progress = p,
-                                    seed = burstSeed,
-                                    palette = smokePalette,
-                                    shader = burstShader,
-                                    foregroundPass = true,
-                                )
-                            }
-                        },
-                    )
+                    .drawWithContent {
+                        val p = burstProgress.value
+                        val bursting = !reduceMotion && p < 0.998f
+                        if (bursting) {
+                            drawSongChangeSmokeBurst(
+                                progress = p,
+                                seed = burstSeed,
+                                palette = smokePalette,
+                                shader = burstShader,
+                                foregroundPass = false,
+                                lightMode = isLight,
+                            )
+                        }
+                        drawContent()
+                        if (bursting && p < 0.85f) {
+                            drawSongChangeSmokeBurst(
+                                progress = p,
+                                seed = burstSeed,
+                                palette = smokePalette,
+                                shader = burstShader,
+                                foregroundPass = true,
+                                lightMode = isLight,
+                            )
+                        }
+                    }
                     .anchor(actions.anchors, PillKey)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artistLine}. Open" }
                     .liquidGlass(Corners.Pill, GlassWeight.Control, liquid)
@@ -213,8 +214,8 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                     .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) onOpen() } },
             ),
     ) {
-        // Tightly contained, audio-reactive volumetric smoke rising inside the glass pill
-        if (!face && !app.aether.core.designsystem.theme.LocalAetherColors.current.isLight) {
+        // Tightly contained, audio-reactive volumetric smoke rising inside the pill (dark ink smoke in light mode)
+        if (!face) {
             MiniPlayerSmokeLayer(
                 position = position,
                 durationMs = duration,
@@ -227,6 +228,7 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                 playing = state.isPlaying,
                 burstSurge = burstSurge,
                 palette = smokePalette,
+                lightMode = isLight,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(Corners.Pill),
@@ -403,6 +405,7 @@ uniform float2 iPillSize;
 uniform float iProgress;
 uniform float iSeed;
 uniform float iForeground;
+uniform float iLightMode;
 uniform float3 iColor1;
 uniform float3 iColor2;
 uniform float3 iColor3;
@@ -538,6 +541,17 @@ half4 main(float2 fragCoord) {
         alpha = clamp((smokeBody * 0.86 + rimGlow * 0.42 * (0.55 + 0.45 * d)) * fadeIn * fadeOut * emerge, 0.0, 0.88);
     }
 
+    if (iLightMode > 0.5) {
+        // Dark charcoal / obsidian ink smoke billowing against warm off-white paper (#F3F2EE)
+        float3 darkEdge = mix(float3(0.28, 0.27, 0.25), iColor1 * 0.30, 0.28);
+        float3 darkMid = mix(float3(0.14, 0.14, 0.15), iColor2 * 0.22, 0.32);
+        float3 darkCore = float3(0.05, 0.05, 0.055);
+        float3 inkSmoke = mix(darkEdge, darkMid, clamp(d * 1.25, 0.0, 1.0));
+        inkSmoke = mix(inkSmoke, darkCore, clamp((1.0 - selfLight) * 0.65 + rimGlow * 0.55, 0.0, 1.0));
+        float darkAlpha = clamp(alpha * (iForeground > 0.5 ? 0.85 : 0.72), 0.0, 0.68);
+        return half4(clamp(inkSmoke, 0.0, 1.0) * darkAlpha, darkAlpha);
+    }
+
     float3 shadowTint = iColor2 * 0.36;
     float3 midTint = mix(iColor2, iColor1, clamp(d * 1.28, 0.0, 1.0));
     float3 litTint = mix(midTint, iColor3, clamp(selfLight * 0.75 + rimGlow * 0.50, 0.0, 1.0));
@@ -554,6 +568,7 @@ private fun DrawScope.drawSongChangeSmokeBurst(
     palette: CoverMiniSmokePalette,
     shader: RuntimeShader?,
     foregroundPass: Boolean,
+    lightMode: Boolean = false,
 ) {
     if (size.width <= 1f || size.height <= 1f) return
     val p = progress.coerceIn(0f, 1f)
@@ -567,6 +582,7 @@ private fun DrawScope.drawSongChangeSmokeBurst(
         shader.setFloatUniform("iProgress", p)
         shader.setFloatUniform("iSeed", seed)
         shader.setFloatUniform("iForeground", if (foregroundPass) 1f else 0f)
+        shader.setFloatUniform("iLightMode", if (lightMode) 1f else 0f)
         shader.setFloatUniform("iColor1", palette.primary.red, palette.primary.green, palette.primary.blue)
         shader.setFloatUniform("iColor2", palette.secondary.red, palette.secondary.green, palette.secondary.blue)
         shader.setFloatUniform("iColor3", palette.highlight.red, palette.highlight.green, palette.highlight.blue)
@@ -596,15 +612,20 @@ private fun DrawScope.drawSongChangeSmokeBurst(
             val cx = baseX + cos(angle) * sideReach * easeOut + sin(p * 3.5f + i * 1.4f) * 9.dp.toPx()
             val cy = halfH - sin(angle).coerceAtLeast(-0.25f) * upReach * easeOut - 18.dp.toPx() * p
             val radius = (22f + 26f * easeOut + (i % 3) * 6f).dp.toPx().coerceAtLeast(1f)
-            val col = if (i % 2 == 0) palette.primary else palette.secondary
-            val peak = (0.36f * envelope).coerceIn(0f, 0.42f)
+            val coreColor = if (lightMode) Color(0xFF141413) else palette.highlight
+            val col = if (lightMode) {
+                if (i % 2 == 0) Color(0xFF282623) else Color(0xFF3A3732)
+            } else {
+                if (i % 2 == 0) palette.primary else palette.secondary
+            }
+            val peak = (if (lightMode) 0.30f else 0.36f) * envelope
 
             scale(scaleX = 1.35f, scaleY = 0.92f, pivot = Offset(cx, cy)) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            palette.highlight.copy(alpha = peak * 0.72f),
-                            col.copy(alpha = peak),
+                            coreColor.copy(alpha = (peak * 0.72f).coerceIn(0f, 0.42f)),
+                            col.copy(alpha = peak.coerceIn(0f, 0.42f)),
                             Color.Transparent,
                         ),
                         center = Offset(cx, cy),
@@ -628,6 +649,7 @@ uniform float iBass;
 uniform float iLoudness;
 uniform float iBurstSurge;
 uniform float iInsetX;
+uniform float iLightMode;
 uniform float3 iColor1;
 uniform float3 iColor2;
 uniform float3 iColor3;
@@ -749,6 +771,18 @@ half4 main(float2 fragCoord) {
     float smokeBody = playedMask * verticalFade * (0.28 + 1.08 * density) * energy;
     float totalAlpha = clamp((smokeBody * 0.72 + tipBurst * (0.35 + 0.65 * density) * 0.65 + rimGlow * 0.55) * (0.45 + 0.55 * baseContact), 0.0, 0.90);
 
+    if (iLightMode > 0.5) {
+        // Dark ink/charcoal volumetric smoke rising gently inside the white pill so text stays crisp
+        float3 darkEdge = mix(float3(0.30, 0.29, 0.27), iColor1 * 0.28, 0.25);
+        float3 darkMid = mix(float3(0.15, 0.14, 0.14), iColor2 * 0.20, 0.28);
+        float3 darkCore = float3(0.05, 0.05, 0.055);
+        float3 inkRgb = mix(darkEdge, darkMid, clamp(d * 1.25, 0.0, 1.0));
+        float darkCoreAmt = clamp(rimGlow * 0.85 + tipBurst * 0.72 + (1.0 - selfLight) * 0.35, 0.0, 1.0);
+        inkRgb = mix(inkRgb, darkCore, darkCoreAmt * 0.70);
+        float darkAlpha = clamp(totalAlpha * 0.46, 0.0, 0.48);
+        return half4(clamp(inkRgb, 0.0, 1.0) * darkAlpha, darkAlpha);
+    }
+
     float3 shadowTint = iColor2 * 0.38;
     float3 midTint = mix(iColor2, iColor1, clamp(d * 1.25, 0.0, 1.0));
     float3 litTint = mix(midTint, iColor3, clamp(selfLight * 0.72 + (1.0 - yNorm) * 0.35, 0.0, 1.0));
@@ -771,6 +805,7 @@ private fun MiniPlayerSmokeLayer(
     loudness: MutableFloatState,
     burstSurge: Float,
     palette: CoverMiniSmokePalette,
+    lightMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceMotion.current
@@ -850,11 +885,15 @@ private fun MiniPlayerSmokeLayer(
             smokeShader.setFloatUniform("iLoudness", smoothLoudness)
             smokeShader.setFloatUniform("iBurstSurge", burstSurge)
             smokeShader.setFloatUniform("iInsetX", insetPx)
+            smokeShader.setFloatUniform("iLightMode", if (lightMode) 1f else 0f)
             smokeShader.setFloatUniform("iColor1", palette.primary.red, palette.primary.green, palette.primary.blue)
             smokeShader.setFloatUniform("iColor2", palette.secondary.red, palette.secondary.green, palette.secondary.blue)
             smokeShader.setFloatUniform("iColor3", palette.highlight.red, palette.highlight.green, palette.highlight.blue)
             drawRect(brush = ShaderBrush(smokeShader), size = size)
         } else {
+            val coreColor = if (lightMode) Color(0xFF141413) else palette.highlight
+            val bodyColor = if (lightMode) Color(0xFF2B2926) else palette.primary
+            val alphaScale = if (lightMode) 0.50f else 1f
             val span = (size.width - insetPx * 2f).coerceAtLeast(1f)
             val playedX = insetPx + span * fraction
             val puffCount = 5
@@ -868,13 +907,13 @@ private fun MiniPlayerSmokeLayer(
                 val cx = insetPx + span * anchor + swayX
                 val cy = size.height - lift * (0.45f + 0.35f * ((sin(smokeClock * 0.9f + phase) + 1f) * 0.5f))
                 val r = (18f + smoothBass * 10f + smoothLoudness * 8f + burstSurge * 12f).dp.toPx()
-                val peak = (0.28f + smoothLoudness * 0.16f + smoothBass * 0.22f + burstSurge * 0.24f) * fade
+                val peak = (0.28f + smoothLoudness * 0.16f + smoothBass * 0.22f + burstSurge * 0.24f) * fade * alphaScale
                 scale(scaleX = 1.65f, scaleY = 0.78f, pivot = Offset(cx, cy)) {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                palette.highlight.copy(alpha = (peak * 0.75f).coerceIn(0f, 0.55f)),
-                                palette.primary.copy(alpha = peak.coerceIn(0f, 0.48f)),
+                                coreColor.copy(alpha = (peak * 0.75f).coerceIn(0f, 0.55f)),
+                                bodyColor.copy(alpha = peak.coerceIn(0f, 0.48f)),
                                 Color.Transparent,
                             ),
                             center = Offset(cx, cy),
@@ -889,8 +928,8 @@ private fun MiniPlayerSmokeLayer(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        palette.highlight.copy(alpha = (0.42f + smoothBass * 0.36f).coerceIn(0f, 0.80f)),
-                        palette.primary.copy(alpha = (0.24f + smoothBass * 0.20f).coerceIn(0f, 0.50f)),
+                        coreColor.copy(alpha = ((0.42f + smoothBass * 0.36f) * alphaScale).coerceIn(0f, 0.80f)),
+                        bodyColor.copy(alpha = ((0.24f + smoothBass * 0.20f) * alphaScale).coerceIn(0f, 0.50f)),
                         Color.Transparent,
                     ),
                     center = Offset(playedX, size.height - 2.dp.toPx()),

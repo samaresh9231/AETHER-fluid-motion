@@ -63,7 +63,9 @@ fun FittedName(
             ) { scale -> measurer.measure(shown, base.scaled(scale), constraints = Constraints(maxWidth = room)).lineCount }
             base.scaled(k)
         }
-        BasicText(shown, style = fitted.copy(color = color, textAlign = align), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+        val resolved = if (color == Ink.White) colors.gold else colors.resolveInk(color)
+        BasicText(shown, style = fitted.copy(color = resolved, textAlign = align), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 

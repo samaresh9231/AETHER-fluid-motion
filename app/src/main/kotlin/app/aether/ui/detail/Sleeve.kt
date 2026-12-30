@@ -42,6 +42,7 @@ import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.clock
 import app.aether.core.designsystem.theme.Corners
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Sans
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
@@ -217,6 +218,9 @@ fun SleeveList(tracks: List<Track>, playContext: List<Track> = tracks, alone: Bo
 private fun SleeveRow(track: Track, playing: Boolean, isPlaying: Boolean, first: Boolean, lengths: Boolean, artists: Boolean = true, onClick: () -> Unit) {
     val haptics = LocalHaptics.current
     val actions = LocalActions.current
+    val colors = LocalAetherColors.current
+    val dividerColor = if (colors.isLight) colors.hairline else RowLine
+    val byStyle = remember(colors.isLight) { if (colors.isLight) ByStyle.copy(color = colors.textSecondary) else ByStyle }
     Row(
         Modifier
             .fillMaxWidth()
@@ -230,7 +234,7 @@ private fun SleeveRow(track: Track, playing: Boolean, isPlaying: Boolean, first:
             .drawBehind {
                 if (!first) {
                     val inset = RowEdge.toPx()
-                    drawLine(RowLine, Offset(inset, 0f), Offset(size.width - inset, 0f), strokeWidth = 0.5.dp.toPx())
+                    drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), strokeWidth = 0.5.dp.toPx())
                 }
             }
             .padding(start = RowEdge, end = RowEdge - DotsReach),
@@ -241,21 +245,39 @@ private fun SleeveRow(track: Track, playing: Boolean, isPlaying: Boolean, first:
         Spacer(Modifier.width(12.dp))
         // The song first, and who it's by after it, so it's their names the line runs out on and never
         // the song's. Each in its own voice, as everywhere: the name in the grotesk, who in the serif.
-        val line = remember(track.title, track.artistLine, artists) {
+        val line = remember(track.title, track.artistLine, artists, byStyle) {
             buildAnnotatedString {
                 append(track.title.withoutEmoji())
                 if (artists && track.artistLine.isNotBlank()) {
-                    withStyle(ByStyle) {
+                    withStyle(byStyle) {
                         append("   ")
                         append(track.artistLine.withoutEmoji())
                     }
                 }
             }
         }
-        val lineStyle = RowStyle.copy(color = if (playing) Ink.White else Ink.White.copy(alpha = if (track.available) 0.88f else 0.35f))
+        val titleColor = if (colors.isLight) {
+            when {
+                playing -> colors.gold
+                track.available -> colors.textPrimary
+                else -> colors.textTertiary
+            }
+        } else {
+            if (playing) Ink.White else Ink.White.copy(alpha = if (track.available) 0.88f else 0.35f)
+        }
+        val markColor = if (colors.isLight) {
+            when {
+                !track.available -> colors.textTertiary
+                playing -> colors.gold
+                else -> colors.textSecondary
+            }
+        } else {
+            if (track.available) Ink.Grey else Ink.Faint
+        }
+        val lineStyle = RowStyle.copy(color = titleColor)
         if (track.explicit) {
             // The mark heads the song's name, in the grey of who made it (BitChord, Apple Music).
-            app.aether.core.designsystem.component.Marked(RowStyle, Modifier.weight(1f), markColor = if (track.available) Ink.Grey else Ink.Faint) {
+            app.aether.core.designsystem.component.Marked(RowStyle, Modifier.weight(1f), markColor = markColor) {
                 BasicText(line, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
