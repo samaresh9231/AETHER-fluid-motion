@@ -122,6 +122,14 @@ import app.aether.core.designsystem.theme.separate
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.DisposableEffect
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.ImageBitmap
+import app.aether.core.designsystem.art.AmbientColors
+import app.aether.core.designsystem.art.rememberPicture
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.size
 
@@ -179,6 +187,132 @@ private suspend fun dotsBetween(context: Context, from: Int, to: Int, box: IntSi
     }.onFailure { Log.w("VoidBeat", "Dot morph unavailable", it) }.getOrNull()
 }
 private val StatuePrint = ArtTreatment.Halftone(dotDp = 2.3f, angle = 0.6f, contrast = 1.45f)
+
+/** Tunable strength (0..1) of the cover-coloured rim light behind the halftone statue. */
+private const val RimLightStrength = 0.34f
+
+/** Duration of the smooth rim light crossfade between songs, in milliseconds. */
+private const val RimLightFadeMs = 1_100
+
+/** Cover resolution sampled for the statue's rim light colour (kept small for speed). */
+private const val RimPalettePx = 128
+
+private val rimColorCache = object : LinkedHashMap<String, Color>(0, 0.75f, true) {
+    override fun removeEldestEntry(eldest: Map.Entry<String, Color>) = size > 64
+}
+
+private fun cachedRimColor(url: String?): Color? = url?.let { synchronized(rimColorCache) { rimColorCache[it] } }
+
+private suspend fun extractRimColor(url: String, picture: ImageBitmap): Color {
+    val found = withContext(Dispatchers.Default) {
+        runCatching { AmbientColors.of(picture).firstOrNull() ?: Color.Transparent }.getOrDefault(Color.Transparent)
+    }
+    synchronized(rimColorCache) { rimColorCache[url] = found }
+    return found
+}
+
+/** True while Android Battery Saver is active, updating live on state changes. */
+@Composable
+private fun rememberPowerSaveMode(): Boolean {
+    val context = LocalContext.current
+    val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var powerSave by remember(powerManager) { mutableStateOf(powerManager?.isPowerSaveMode == true) }
+    DisposableEffect(context, powerManager) {
+        if (powerManager == null) return@DisposableEffect onDispose { }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                powerSave = powerManager.isPowerSaveMode
+            }
+        }
+        context.registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    return powerSave
+}
+
+/**
+ * Soft cover-coloured rim light behind the statue, composited with [androidx.compose.ui.graphics.BlendMode.Screen]
+ * so white halftone dots stay crisp white while the black gaps reveal the glow (zero extra offscreen buffer
+ * on the statue layer). Crossfades smoothly between songs using two cached gradient layers.
+ */
+@Composable
+private fun StatueRimLight(
+    artwork: Artwork,
+    motionOff: Boolean,
+    visibilityAlpha: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val url = artwork.url(RimPalettePx)
+    val picture = rememberPicture(url, RimPalettePx, software = true)
+    var under by remember { mutableStateOf(cachedRimColor(url) ?: Color.Transparent) }
+    var over by remember { mutableStateOf<Color?>(null) }
+    var target by remember { mutableStateOf(under) }
+    val through = remember { Animatable(0f) }
+
+    LaunchedEffect(url, picture) {
+        val next = when {
+            url == null -> Color.Transparent
+            cachedRimColor(url) != null -> cachedRimColor(url)!!
+            picture != null -> extractRimColor(url, picture)
+            else -> return@LaunchedEffect
+        }
+        if (next != target) target = next
+    }
+
+    LaunchedEffect(target, motionOff) {
+        if (target == under) return@LaunchedEffect
+        if (motionOff) {
+            under = target
+            over = null
+            through.snapTo(0f)
+            return@LaunchedEffect
+        }
+        over = target
+        through.snapTo(0f)
+        through.animateTo(1f, tween(RimLightFadeMs, easing = Motion.Editorial))
+        under = target
+        over = null
+        through.snapTo(0f)
+    }
+
+    Box(modifier) {
+        RimLayer(
+            color = under,
+            alpha = { RimLightStrength * visibilityAlpha() * (1f - through.value) },
+            modifier = Modifier.matchParentSize(),
+        )
+        over?.let { incoming ->
+            RimLayer(
+                color = incoming,
+                alpha = { RimLightStrength * visibilityAlpha() * through.value },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modifier) {
+    if (color == Color.Transparent) return
+    Box(
+        modifier
+            .graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
+            .drawWithCache {
+                val center = Offset(size.width * 0.5f, size.height * 0.36f)
+                val radius = maxOf(size.width, size.height) * 0.62f
+                val brush = Brush.radialGradient(
+                    0f to color.copy(alpha = 0.72f),
+                    0.46f to color.copy(alpha = 0.30f),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = radius,
+                )
+                onDrawBehind {
+                    drawRect(brush, blendMode = androidx.compose.ui.graphics.BlendMode.Screen)
+                }
+            },
+    )
+}
 
 /** What Home has loaded past its first page, and the first page it continues ([anchor], its first section's name). */
 private class HomeMore(val anchor: String?, val sections: List<FeedSection>, val next: PageToken?)
@@ -347,6 +481,10 @@ private fun Masthead(
     scrollOffset: () -> Int = { 0 },
 ) {
     val reduce = LocalReduceMotion.current
+    val powerSave = rememberPowerSaveMode()
+    val motionOff = reduce || powerSave
+    val container = LocalContainer.current
+    val playback by container.playback.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val statues = remember { Statues.map { Artwork.single("android.resource://${context.packageName}/$it", 493, 740) } }
     var shown by rememberSaveable { mutableIntStateOf(0) }
@@ -460,6 +598,13 @@ private fun Masthead(
                     },
                 )
             }
+            // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow).
+            StatueRimLight(
+                artwork = playback.current?.artwork ?: Artwork.None,
+                motionOff = motionOff,
+                visibilityAlpha = { if (seen()) emerge.value else 0f },
+                modifier = Modifier.fillMaxSize(),
+            )
             // The room's darkness drawn in from the left and from below, so the figure stands out of it.
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
             Box(
