@@ -212,8 +212,8 @@ private const val BreathPeriodSec = 4.2f
 /** Minimum Automix beat confidence required to pulse on beats (matches Automix's MIN_BEATMATCH_CONFIDENCE). */
 private const val MinBeatConfidence = 0.55
 
-/** Target cap for halftone pulse updates (~30 fps) to keep mid-range phones smooth. */
-private const val PulseFrameIntervalNanos = 33_333_333L
+/** Target cap for halftone pulse updates (~90 fps). */
+private const val PulseFrameIntervalNanos = 11_111_111L
 
 /** Speed at which dots ease back to 1.0 when paused or stopped. */
 private const val PauseDecayPerSec = 6.5f
