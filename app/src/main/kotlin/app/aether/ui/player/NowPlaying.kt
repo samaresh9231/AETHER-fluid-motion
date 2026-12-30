@@ -2,6 +2,9 @@
 
 package app.aether.ui.player
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import app.aether.player.LiveLevels
 import app.aether.player.cast.CastController
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -269,6 +272,14 @@ import kotlin.random.Random
   // Dynamic 3-tone smoke palette extracted directly from the playing track's cover artwork.
   // Exposed as draw-phase State<Color> holders so color transitions never recompose NowPlaying.
   val smokePalette = rememberCoverSmokePalette(track)
+  // The same colours, richer, for the dial's smoke, marks and glass.
+  val dialColours = remember(smokePalette) {
+  AnimatedSmokePalette(
+  derivedStateOf { richColour(smokePalette.primary, 0.82f) },
+  derivedStateOf { richColour(smokePalette.secondary, 0.82f) },
+  derivedStateOf { richColour(smokePalette.highlight, 0.55f) },
+  )
+  }
   // A video plays without lyrics: its sound runs to its own clock (an intro, a scene, a longer cut),
   // so words timed to the song drift from it, and a video's title finds other songs' words. Nothing
   // is asked for one; the key says so, and the words close if one comes on.
@@ -392,9 +403,8 @@ import kotlin.random.Random
   durationMs = state.durationMs,
   dialRadius = stage.dialRadius,
   dialPivotY = stage.dialPivotY,
-  palette = smokePalette,
+  palette = dialColours,
   running = shown && state.isPlaying && !still && !lyricsUp,
-  now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
   modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) },
   )
   // Thor-entry thunder: strikes in the cover's colours on every song change.
@@ -538,6 +548,13 @@ import kotlin.random.Random
   }
   // Its foot (the dial, the ring and the keys either side), where it stands, the same way.
   Box(Modifier.fillMaxSize().bloom(window, player)) {
+  // Glass face and metal rim under the marks.
+  DialFace(
+  palette = dialColours,
+  dialRadius = stage.dialRadius,
+  dialPivotY = stage.dialPivotY,
+  modifier = Modifier.fillMaxSize(),
+  )
   ClockDial(
   position = dialPosition,
   durationMs = state.durationMs,
@@ -554,7 +571,7 @@ import kotlin.random.Random
   durationMs = state.durationMs,
   dialRadius = stage.dialRadius,
   dialPivotY = stage.dialPivotY,
-  palette = smokePalette,
+  palette = dialColours,
   running = shown && state.isPlaying && !still && !lyricsUp,
   // Bit-perfect goes round the meter, and a TV plays elsewhere: nothing to read.
   now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
@@ -2024,6 +2041,83 @@ return drag
   }
   }
 
+// ---------- Dial Face ----------
+
+/**
+ * What the dial stands on: a soft shadow, a dark domed glass face, a brushed-metal rim lit from
+ * above left, a recess round the time and one curved reflection. Still, so it's built once.
+ */
+@Composable
+private fun DialFace(palette: AnimatedSmokePalette, dialRadius: Dp, dialPivotY: Dp, modifier: Modifier = Modifier) {
+  Spacer(
+    modifier.drawWithCache {
+      val pivot = Offset(size.width / 2f, dialPivotY.toPx())
+      val r = dialRadius.toPx()
+      val face = r + 2.dp.toPx()
+      val inner = r - 20.dp.toPx()
+
+      fun arcTopLeft(radius: Float) = Offset(pivot.x - radius, pivot.y - radius)
+      fun arcSize(radius: Float) = Size(radius * 2f, radius * 2f)
+
+      val shadowR = r + 26.dp.toPx()
+      val shadow = Brush.radialGradient(
+        0f to Color.Black.copy(alpha = 0.70f),
+        face / shadowR to Color.Black.copy(alpha = 0.55f),
+        1f to Color.Transparent,
+        center = pivot,
+        radius = shadowR,
+      )
+      val glass = Brush.radialGradient(
+        0f to Color(0xF2050608),
+        0.62f to Color(0xEB0C0E13),
+        0.90f to Color(0xE6191C24),
+        1f to Color(0xF2050608),
+        center = pivot,
+        radius = face,
+      )
+      // A sweep's half turn from 0.5 to 1 is the top half of the circle, left to right.
+      val metal = Brush.sweepGradient(
+        0.00f to Color(0xFF2A2D33),
+        0.50f to Color(0xFF4A4E57),
+        0.60f to Color(0xFFF4F6FA),
+        0.68f to Color(0xFF585D68),
+        0.75f to Color(0xFFC9CED8),
+        0.84f to Color(0xFF33363E),
+        0.93f to Color(0xFF9CA2AE),
+        1.00f to Color(0xFF2A2D33),
+        center = pivot,
+      )
+      val spill = Brush.horizontalGradient(
+        listOf(palette.primary.copy(alpha = 0.60f), Color.Transparent, palette.secondary.copy(alpha = 0.60f)),
+        startX = pivot.x - r,
+        endX = pivot.x + r,
+      )
+      val reflection = Brush.linearGradient(
+        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+        start = Offset(pivot.x - r * 0.7f, pivot.y - r * 0.8f),
+        end = Offset(pivot.x + r * 0.2f, pivot.y - r * 0.3f),
+      )
+      val glareR = r - 24.dp.toPx()
+
+      onDrawBehind {
+        drawArc(shadow, 180f, 180f, useCenter = true, topLeft = arcTopLeft(shadowR), size = arcSize(shadowR))
+        drawArc(glass, 180f, 180f, useCenter = true, topLeft = arcTopLeft(face), size = arcSize(face))
+        // Coloured light from the smoke, caught just inside the rim.
+        val spillR = face - 3.dp.toPx()
+        drawArc(spill, 180f, 180f, false, arcTopLeft(spillR), arcSize(spillR), style = Stroke(5.dp.toPx()), alpha = 0.45f)
+        // The recess: a dark groove with a lit lower lip.
+        drawArc(Color.Black.copy(alpha = 0.85f), 180f, 180f, false, arcTopLeft(inner), arcSize(inner), style = Stroke(3.dp.toPx()))
+        val lip = inner - 2.dp.toPx()
+        drawArc(Color.White.copy(alpha = 0.09f), 180f, 180f, false, arcTopLeft(lip), arcSize(lip), style = Stroke(1.dp.toPx()))
+        // Glass reflection.
+        drawArc(reflection, 192f, 82f, false, arcTopLeft(glareR), arcSize(glareR), style = Stroke(9.dp.toPx(), cap = StrokeCap.Round))
+        // Rim.
+        drawArc(metal, 180f, 180f, false, arcTopLeft(face), arcSize(face), style = Stroke(2.4.dp.toPx()))
+      }
+    },
+  )
+}
+
 // ---------- Living Dial ----------
 
 /** How many moments of the music the ripple remembers, at sixty a second. */
@@ -2143,6 +2237,13 @@ private val highlightState: State<Color>,
 val primary: Color get() = primaryState.value
 val secondary: Color get() = secondaryState.value
 val highlight: Color get() = highlightState.value
+}
+
+/** The cover's colour, deepened. Greys (a black and white cover) are left as they are. */
+private fun richColour(c: Color, atLeast: Float): Color {
+val (h, sat, v) = rgbToHsv(c.red, c.green, c.blue)
+if (sat < 0.255f) return c
+return hsvToColor(h, max(sat * 1.35f, atLeast).coerceAtMost(1f), v.coerceIn(0.74f, 0.95f))
 }
 
 private val DefaultSmokePalette = CoverSmokePalette(
@@ -2328,8 +2429,6 @@ alpha = 1f,
   uniform float2 iResolution;
   uniform float iTime;
   uniform float iProgress;
-uniform float iPuffAge;
-uniform float iPuff;
 uniform float2 iPivot;
   uniform float iDialRadius;
   uniform float3 iColor1;
@@ -2382,81 +2481,45 @@ return v;
 half4 main(float2 fragCoord) {
 float2 d = fragCoord - iPivot;
 float dist = length(d);
+if (dist <= iDialRadius || fragCoord.y > iPivot.y) {
+    return half4(0.0);
+}
 
-// Strict exclusion: zero smoke or glow inside the dial area or below its baseline  
-if (dist <= iDialRadius || fragCoord.y > iPivot.y) {  
-    return half4(0.0);  
-}  
+float arcT = clamp(atan(-d.y, -d.x) / 3.14159265, 0.0, 1.0);
+float scale = max(min(iResolution.x, iResolution.y), 1.0);
+float outDist = dist - iDialRadius;
+float h = outDist / scale;
+float2 uv = (fragCoord - iPivot) / scale;
 
-// Angle along the half-dial: 0.0 at left edge, 0.5 at crown, 1.0 at right edge  
-float ang = atan(-d.y, -d.x);  
-float arcT = clamp(ang / 3.14159265, 0.0, 1.0);  
+// Slow drift upward and outward.
+float2 flow = uv * 2.6 + float2(0.0, iTime * 0.055) - (d / dist) * (iTime * 0.022);
+float2 q = float2(fbm4(flow), fbm4(flow + float2(5.2, 1.3)));
+float2 w = flow + 1.35 * q + float2(0.025, -0.018) * iTime;
+float f = fbm4(w);
+float density = smoothstep(0.22, 0.78, f);
 
-float maxSpan = max(iPivot.y, iResolution.x * 0.90);  
-float outDist = max(dist - iDialRadius, 0.0);  
-float rNorm = outDist / max(maxSpan - iDialRadius, 1.0);  
+// Self-shadow: thinner toward the rim's light means this side of the billow is lit.
+float lit = clamp((f - fbm4(w - (d / dist) * 0.16)) * 3.2 + 0.5, 0.0, 1.0);
 
-float scale = max(min(iResolution.x, iResolution.y), 1.0);  
-float2 uv = (fragCoord - float2(iPivot.x, iPivot.y - iDialRadius)) / scale;  
+// Full strength over the played arc, a faint breath over the rest.
+float played = 1.0 - smoothstep(iProgress - 0.04, iProgress + 0.16, arcT);
+float arc = mix(0.28, 1.0, played);
+float ends = smoothstep(0.0, 0.07, arcT) * 0.35 + 0.65;
 
-// Buoyant upward rise + gentle radial drift outward from the dial rim  
-float2 radialDir = d / max(dist, 1.0);  
-float2 flowUv = uv * 2.30;  
-flowUv.y += iTime * 0.23;  
-flowUv -= radialDir * (iTime * 0.085);  
+// Low: nearly gone about a third of the screen's width above the rim.
+float body = exp(-h * 6.2) * (1.0 - smoothstep(0.28, 0.46, h));
+float smoke = body * (0.22 + 0.95 * density);
+float rim = exp(-outDist / max(scale * 0.028, 3.0));
+float alpha = clamp((smoke * 0.86 + rim * 0.42) * arc * ends * smoothstep(0.0, 2.0, outDist), 0.0, 0.82);
 
-// Double domain warping for curling wisps, billowy clouds, and natural turbulence  
-float2 q = float2(  
-    fbm4(flowUv),  
-    fbm4(flowUv + float2(5.2, 1.3))  
-);  
-float2 r = float2(  
-    fbm4(flowUv + 2.35 * q + float2(1.7, 9.2) + float2(0.13, 0.18) * iTime),  
-    fbm4(flowUv + 2.35 * q + float2(8.3, 2.8) + float2(-0.10, 0.15) * iTime)  
-);  
-float f = fbm(flowUv + 2.55 * r);  
+// Two clear colour masses, coral only where the light catches.
+float3 col = mix(iColor1, iColor2, smoothstep(0.40, 0.60, q.x));
+col *= 0.70 + 0.55 * lit;
+col = mix(col, iColor3, clamp(rim * 0.75 + pow(lit, 3.0) * density * 0.35, 0.0, 1.0));
 
-// Fine wispy tendrils layered over the soft volumetric haze  
-float wisps = fbm4(flowUv * 2.15 + 1.85 * r + float2(0.0, iTime * 0.16));  
-float density = clamp(f * 0.70 + wisps * 0.42 - 0.16, 0.0, 1.0);  
-density = pow(density, 1.22);  
-
-// Played-arc emission mask that naturally billows wider as smoke ascends  
-float angularSpread = 0.05 + rNorm * 0.36;  
-float playedMask = 1.0 - smoothstep(iProgress - 0.02, iProgress + angularSpread, arcT);  
-
-// Denser active smoke plume curling up from the current playhead tip  
-float headAngle = 3.14159265 * (1.0 - iProgress);  
-float2 headPos = iPivot + float2(cos(headAngle), -sin(headAngle)) * (iDialRadius + 2.0);  
-float2 headDelta = fragCoord - headPos;  
-float headDist = length(float2(headDelta.x * 1.10, (headDelta.y + scale * 0.24) * 0.68)) / scale;  
-float headPlume = exp(-headDist * headDist * 5.8) * smoothstep(0.0, 0.035, iProgress);  
-
-// Smooth vertical/radial dissipation toward the top of the player  
-float radialFade = exp(-rNorm * 1.32) * (1.0 - smoothstep(0.80, 1.08, rNorm));  
-float edgeFeather = smoothstep(0.0, 2.0, outDist);  
-
-// Luminous rim scattering hugging strictly outside the played edge of the dial  
-float rimScatter = exp(-outDist / max(scale * 0.06, 6.0)) * (1.0 - smoothstep(iProgress - 0.01, iProgress + 0.035, arcT));  
-
-float smokeBody = (playedMask * radialFade * 0.96 + headPlume * 0.58) * (0.26 + 1.02 * density);  
-float totalAlpha = clamp((smokeBody * 0.72 + rimScatter * 0.46 * (0.60 + 0.40 * f)) * edgeFeather, 0.0, 0.88);  
-
-// A bass hit blows one billow off the rim: it travels out, widens and thins away.
-float puffAt = 0.02 + 0.55 * (1.0 - exp(-iPuffAge * 2.6));
-float puffBand = (rNorm - puffAt) / (0.07 + 0.16 * iPuffAge);
-float puff = iPuff * exp(-puffBand * puffBand) * exp(-iPuffAge * 2.2) * smoothstep(0.0, 0.08, iPuffAge);
-float puffMask = 1.0 - smoothstep(iProgress, iProgress + angularSpread + 0.10, arcT);
-totalAlpha = clamp(totalAlpha + puff * puffMask * (0.20 + 0.95 * density) * edgeFeather, 0.0, 0.90);
-
-// Multi-tone volumetric shading driven by the song cover palette  
-float3 baseCol = mix(iColor1, iColor2, clamp(q.y * 1.25, 0.0, 1.0));  
-float3 wispCol = mix(baseCol, iColor3, clamp(r.x * 0.80 + wisps * 0.48, 0.0, 1.0));  
-float innerGlow = clamp(rimScatter * 0.85 + pow(density, 2.0) * 0.38, 0.0, 1.0);  
-float3 finalRgb = mix(wispCol, mix(iColor3, float3(1.0), 0.30), innerGlow * 0.52);  
-
-return half4(clamp(finalRgb, 0.0, 1.0) * totalAlpha, totalAlpha);
-
+// A trace of grain so the soft gradient never bands.
+alpha = clamp(alpha + (hash21(fragCoord) - 0.5) / 160.0 * step(0.004, alpha), 0.0, 0.82);
+return half4(clamp(col, 0.0, 1.0) * alpha, alpha);
 }
 """
 
@@ -2493,21 +2556,12 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
   dialPivotY: Dp,
   palette: AnimatedSmokePalette,
   running: Boolean,
-  now: () -> Long?,
   modifier: Modifier = Modifier,
   ) {
   val reduce = LocalReduceMotion.current
   var clock by remember { mutableFloatStateOf(0f) }
   val dialMask = remember { Path() }
-  val readNow by rememberUpdatedState(now)
-  // The last bass hit: how long ago (seconds) and how hard.
-  var puffAge by remember { mutableFloatStateOf(9f) }
-  var puffForce by remember { mutableFloatStateOf(0f) }
 
-  DisposableEffect(running, reduce) {
-    val watch = if (running && !reduce) LiveLevels.watch() else null
-    onDispose { watch?.close() }
-  }
   val smokeLayer = rememberGraphicsLayer()
   val smokeShader = remember {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2523,25 +2577,10 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
   LaunchedEffect(running, reduce) {
   if (!running || reduce) return@LaunchedEffect
   var last = withFrameNanos { it }
-  var usual = 0f
-  var peak = 0.05f
-  var before = 0f
   while (true) {
-  val now = withFrameNanos { it }
-  val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-  last = now
-  clock += dt
-  puffAge += dt
-  val at = readNow()
-  val low = (if (at == null) -1f else LiveLevels.bass(at)).coerceAtLeast(0f)
-  peak = max(max(low, peak - dt * 0.05f), 0.05f)
-  // A heavy hit: rising, well above what's usual, and near the loudest lately.
-  if (low > before && low > usual * 1.35f && low > peak * 0.65f && puffAge > 0.32f) {
-    puffAge = 0f
-    puffForce = (low / peak).coerceIn(0f, 1f)
-  }
-  usual += (low - usual) * (dt * 3f)
-  before = low
+  val frame = withFrameNanos { it }
+  clock += ((frame - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+  last = frame
   }
   }
 
@@ -2562,7 +2601,7 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && smokeShader != null && smokeBrush != null) {  
        // Render volumetric smoke into a 0.42x offscreen GPU texture (~5.7x fewer shader pixels),  
        // then hardware-bilinear upscale to full screen for locked 120Hz frame pacing.  
-       val renderScale = 0.42f  
+       val renderScale = 0.5f  
        val lowW = (fullW * renderScale).roundToInt().coerceAtLeast(1)  
        val lowH = (fullH * renderScale).roundToInt().coerceAtLeast(1)  
        val sx = lowW.toFloat() / fullW  
@@ -2573,8 +2612,6 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
            smokeShader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())  
            smokeShader.setFloatUniform("iTime", clock)  
            smokeShader.setFloatUniform("iProgress", frac)
-           smokeShader.setFloatUniform("iPuffAge", puffAge)
-           smokeShader.setFloatUniform("iPuff", puffForce)  
            smokeShader.setFloatUniform("iPivot", pivot.x * sx, pivot.y * sy)  
            smokeShader.setFloatUniform("iDialRadius", safeRadius * sx + 1.25f)  
            smokeShader.setFloatUniform("iColor1", p1.red, p1.green, p1.blue)  
@@ -2612,11 +2649,10 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
                val by = pivot.y - sin(ang) * (safeRadius + 6.dp.toPx())  
                val driftX = sin(clock * puff.speed + puff.phase) * 32.dp.toPx()  
                val rise = ((clock * puff.speed * 0.25f + puff.phase) % 1f)  
-               val puffRadius = (fullH * puff.heightFactor * 0.36f).coerceAtLeast(1f)  
+               val puffRadius = (fullH * puff.heightFactor * 0.22f).coerceAtLeast(1f)  
                val center = Offset(bx + driftX, by - puffRadius * (0.45f + rise * 0.55f))  
                val mainCol = if (puff.useSecondary) p2 else p1  
-               val blow = puffForce * exp(-puffAge * 3f)
-               val peak = (0.24f * reveal * (1f - rise * 0.45f) * (1f + blow)).coerceIn(0f, 0.45f)  
+                              val peak = (0.20f * reveal * (1f - rise * 0.45f)).coerceIn(0f, 0.3f)  
                scale(scaleX = puff.widthFactor, scaleY = 1.38f, pivot = center) {  
                    drawCircle(  
                        brush = Brush.radialGradient(  
@@ -2644,44 +2680,8 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
 // ---------------------------------------------------------------------------
 
 /**
- * Thor-entry thunder for Now Playing.
- *
- * Drop this file beside NowPlaying.kt (same package) and place
- * [ThorEntryThunder] inside the GlassHost content, directly AFTER
- * DialSmokeBackdrop(...) and BEFORE the heading Column, so the strike
- * lands over the ambient light/smoke but under the print and controls:
- *
- *     ThorEntryThunder(
- *         trackId = track.id.value,
- *         primary = smokePalette.primary,
- *         secondary = smokePalette.secondary,
- *         highlight = smokePalette.highlight,
- *         active = shown && !lyricsUp,
- *         modifier = Modifier.fillMaxSize(),
- *     )
- *
- * The bolt, volumetric cloud glow, shockwave and every spark are tinted
- * from the cover palette you already extract (rememberCoverSmokePalette),
- * so each song arrives in its own thumbnail colour. The strike replays
- * only when [trackId] actually changes; recompositions never retrigger it.
- *
- * Layers, back to front:
- *  1. AGSL volumetric storm cloud + in-cloud lightning glow (API 33+,
- *     rendered at 0.42x and upscaled, same trick as DialSmokeBackdrop).
- *  2. Procedural branching lightning: a main channel built by midpoint
- *     displacement, seeded per track, drawn in 4 passes (wide coloured
- *     bloom, mid glow, white-hot core, hairline centre) with additive
- *     blending, plus 5-7 forked branches that fade faster than the trunk.
- *  3. Impact flash + expanding shockwave ring at the cover.
- *  4. ~240 GPU-cheap Canvas sparks: ballistic embers thrown from the
- *     impact point, gravity, drag, twinkle, colour cooling from
- *     highlight -> primary -> secondary as they age.
- *  5. A short screen-edge vignette pulse so the whole room feels lit.
- *
- * Timeline (1.6 s): 0-90 ms sky flash, 60-260 ms bolt strikes down,
- * 180-520 ms impact flash + shockwave, sparks fly 200-1600 ms,
- * cloud glow decays to nothing by ~1.4 s. At rest it draws nothing
- * and costs zero frames.
+ * A strike on each new song, in the cover's colours: a soft storm glow, one tapered, forked bolt that
+ * flickers with its return strokes, a gentle flash and a few embers. At rest it draws nothing.
  */
 @Composable
 fun ThorEntryThunder(
@@ -2746,7 +2746,7 @@ fun ThorEntryThunder(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null && cloud > 0.003f) {
             // 0.42x offscreen, hardware-upscaled: ~5.7x fewer shader pixels,
             // the same pacing trick DialSmokeBackdrop already uses.
-            val renderScale = 0.42f
+            val renderScale = 0.5f
             val lowW = (w * renderScale).roundToInt().coerceAtLeast(1)
             val lowH = (h * renderScale).roundToInt().coerceAtLeast(1)
             val sx = lowW.toFloat() / w
@@ -2754,8 +2754,8 @@ fun ThorEntryThunder(
             cloudLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
             cloudLayer.record(size = IntSize(lowW, lowH)) {
                 shader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())
-                shader.setFloatUniform("iTime", p * 1.6f)
-                shader.setFloatUniform("iIntensity", cloud)
+                shader.setFloatUniform("iTime", p * 0.6f)
+                shader.setFloatUniform("iIntensity", cloud * 0.55f)
                 shader.setFloatUniform("iImpact", impactPoint.x * sx, impactPoint.y * sy)
                 shader.setFloatUniform("iColor1", primary.red, primary.green, primary.blue)
                 shader.setFloatUniform("iColor2", secondary.red, secondary.green, secondary.blue)
@@ -2771,7 +2771,7 @@ fun ThorEntryThunder(
         if (skyFlash > 0.003f) {
             drawRect(
                 brush = Brush.verticalGradient(
-                    0f to highlight.copy(alpha = 0.30f * skyFlash),
+                    0f to highlight.copy(alpha = 0.20f * skyFlash),
                     0.45f to primary.copy(alpha = 0.14f * skyFlash),
                     1f to Color.Transparent,
                 ),
@@ -2803,8 +2803,8 @@ fun ThorEntryThunder(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.85f * impact),
-                        highlight.copy(alpha = 0.55f * impact),
+                        Color.White.copy(alpha = 0.45f * impact),
+                        highlight.copy(alpha = 0.30f * impact),
                         primary.copy(alpha = 0.22f * impact),
                         Color.Transparent,
                     ),
@@ -2815,24 +2815,6 @@ fun ThorEntryThunder(
                 center = impactPoint,
                 blendMode = BlendMode.Screen,
             )
-            val ringT = thunderSmoothstep(0.16f, 0.62f, p)
-            if (ringT in 0.001f..0.999f) {
-                val ringR = w * (0.06f + 0.62f * ringT)
-                drawCircle(
-                    color = highlight.copy(alpha = 0.5f * (1f - ringT) * (1f - ringT)),
-                    radius = ringR,
-                    center = impactPoint,
-                    style = Stroke(width = (3.2f * (1f - ringT) + 0.6f)),
-                    blendMode = BlendMode.Screen,
-                )
-                drawCircle(
-                    color = primary.copy(alpha = 0.28f * (1f - ringT)),
-                    radius = ringR * 0.82f,
-                    center = impactPoint,
-                    style = Stroke(width = 7f * (1f - ringT) + 1f),
-                    blendMode = BlendMode.Screen,
-                )
-            }
         }
 
         // 5) Sparks / embers -------------------------------------------------
@@ -2954,28 +2936,34 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawThunderBolt(
     widthScale: Float,
 ) {
     val visible = max(2, (points.size * strike).toInt()).coerceAtMost(points.size)
-    val path = Path().apply {
+    val unit = 1.dp.toPx() * widthScale
+    val strength = life.coerceIn(0f, 1f)
+    val path = android.graphics.Path().apply {
         moveTo(points[0].x * w, points[0].y * h)
         for (i in 1 until visible) lineTo(points[i].x * w, points[i].y * h)
     }
-    // Four passes: coloured bloom -> glow -> hot core -> hairline centre.
-    drawPath(path, glow.copy(alpha = 0.16f * life), style = Stroke(26f * widthScale, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Screen)
-    drawPath(path, glow.copy(alpha = 0.38f * life), style = Stroke(11f * widthScale, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Screen)
-    drawPath(path, core.copy(alpha = 0.85f * life), style = Stroke(4.2f * widthScale, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Screen)
-    drawPath(path, Color.White.copy(alpha = 0.95f * life), style = Stroke(1.6f * widthScale, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Screen)
-    // Leader tip glow while the channel is still growing.
-    if (strike < 0.999f) {
-        val tip = points[visible - 1]
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Color.White.copy(alpha = 0.9f * life), glow.copy(alpha = 0.35f * life), Color.Transparent),
-                center = Offset(tip.x * w, tip.y * h),
-                radius = 46f * widthScale,
-            ),
-            radius = 46f * widthScale,
-            center = Offset(tip.x * w, tip.y * h),
-            blendMode = BlendMode.Screen,
-        )
+    // The air lit round the channel: wide and faint, then close and bright.
+    drawIntoCanvas { canvas ->
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
+        }
+        for ((width, blur, alpha) in listOf(Triple(14f, 16f, 0.45f), Triple(5f, 5f, 0.75f))) {
+            paint.strokeWidth = width * unit
+            paint.maskFilter = android.graphics.BlurMaskFilter(blur * unit, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            paint.color = glow.copy(alpha = alpha * strength).toArgb()
+            canvas.nativeCanvas.drawPath(path, paint)
+        }
+    }
+    // The channel itself, thinning toward its tip.
+    for (i in 1 until visible) {
+        val taper = 1f - 0.7f * i / points.lastIndex
+        val a = Offset(points[i - 1].x * w, points[i - 1].y * h)
+        val b = Offset(points[i].x * w, points[i].y * h)
+        drawLine(core.copy(alpha = 0.8f * strength), a, b, strokeWidth = 2.8f * unit * taper, cap = StrokeCap.Round, blendMode = BlendMode.Screen)
+        drawLine(Color.White.copy(alpha = strength), a, b, strokeWidth = 1.2f * unit * taper, cap = StrokeCap.Round, blendMode = BlendMode.Screen)
     }
 }
 
@@ -2994,14 +2982,14 @@ private class ThunderSpark(
 
 private fun buildThunderSparks(seed: Int): List<ThunderSpark> {
     val rnd = Random(seed * 31 + 7)
-    return List(360) {
+    return List(80) {
         val angle = rnd.nextFloat() * PI.toFloat() * 2f
         // Bias upward/outward like a strike throwing embers off the cover.
         val speed = 0.35f + rnd.nextFloat().pow(1.6f) * 1.5f
         ThunderSpark(
             vx = cos(angle) * speed,
             vy = sin(angle) * speed * 0.72f - 0.35f,
-            radius = 0.9f + rnd.nextFloat() * 2.4f,
+            radius = 0.7f + rnd.nextFloat() * 1.6f,
             delay = rnd.nextFloat() * 0.12f,
             twinkleFreq = 2f + rnd.nextFloat() * 6f,
             phase = rnd.nextFloat(),
@@ -3024,15 +3012,13 @@ private fun thunderPulse(x: Float, start: Float, end: Float): Float {
     return sin(t * PI.toFloat()).pow(1.5f)
 }
 
-/** Real lightning restrikes: brightness stutters instead of fading smoothly. */
+/** Real lightning: a bright first stroke, then return strokes down the same channel, each dying fast. */
 private fun thunderFlicker(p: Float): Float {
-    val base = 0.82f + 0.18f * sin(p * 140f)
-    val restrike = when {
-        p in 0.20f..0.24f -> 1.25f
-        p in 0.38f..0.41f -> 1.15f
-        else -> 1f
+    var light = 0.22f
+    for (at in floatArrayOf(0.17f, 0.25f, 0.29f, 0.40f)) {
+        if (p >= at) light = max(light, exp(-(p - at) * 34f))
     }
-    return (base * restrike).coerceAtMost(1.2f)
+    return if (p < 0.17f) 0.6f else light
 }
 
 private fun thunderLerpColor(a: Color, b: Color, t: Float): Color {
