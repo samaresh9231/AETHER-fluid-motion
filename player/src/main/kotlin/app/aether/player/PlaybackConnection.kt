@@ -58,6 +58,12 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
     /** Any Automix transition in flight, and how far through: the cover's morph follows it. */
     val automixBlend: StateFlow<Blend?> get() = AutomixState.blend
 
+    /** The beat grid of the playing track, when Automix is on and already analysed it. */
+    val automixBeat: StateFlow<BeatClock?> get() = AutomixState.beatClock
+
+    /** The live beat grid of an Automix blend in flight, if any. */
+    val automixBlendBeat: StateFlow<app.aether.automix.MixBlend?> get() = AutomixState.smartMixBlend
+
     /** Where the music is this instant, for what's drawn frame by frame ([position] moves four times a second). */
     fun positionNow(): Long = controller?.currentPosition?.coerceAtLeast(0) ?: _position.value
 

@@ -94,6 +94,7 @@ fun TreatedArtwork(
     sizeHintPx: Int = 600,
     develop: (() -> Float)? = null,
     animateGrain: Boolean = false,
+    dotScale: (() -> Float)? = null,
     contentDescription: String? = null,
 ) {
     val url = artwork.url(sizeHintPx)
@@ -130,16 +131,17 @@ fun TreatedArtwork(
             // A print that isn't changing is a texture: its shader runs once, not on every frame that
             // anything anywhere moves. It has to be here, on the drawing itself, to stay kept: Android
             // draws again any layer with another layer inside it, whenever glass samples the page.
-            compositingStrategy = if (!alive && (develop == null || develop() <= 0f)) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            compositingStrategy = if (!alive && dotScale == null && (develop == null || develop() <= 0f)) CompositingStrategy.Offscreen else CompositingStrategy.Auto
         },
         develop,
         alive,
+        dotScale,
     )
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifier: Modifier, develop: (() -> Float)?, animateGrain: Boolean) {
+private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifier: Modifier, develop: (() -> Float)?, animateGrain: Boolean, dotScale: (() -> Float)?) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
     // One per treatment for the whole app: compiling one for every new print is what a cover arriving
@@ -199,6 +201,7 @@ private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifie
                 shader.setFloatUniform("grain", 0.3f)
                 shader.setFloatUniform("dotPx", treatment.dotDp * density)
                 shader.setFloatUniform("angle", treatment.angle)
+                shader.setFloatUniform("dotScale", dotScale?.invoke() ?: 1f)
             }
             is ArtTreatment.Dither -> {
                 shader.setFloatUniform("contrast", treatment.contrast)

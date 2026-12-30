@@ -36,6 +36,7 @@ import kotlin.math.sqrt
 private const val MeshVertex = """
     uniform float t;
     uniform float unit;
+    uniform float dotScale;
 
     Varyings main(const Attributes a) {
         Varyings v;
@@ -50,7 +51,7 @@ private const val MeshVertex = """
             sin(c.y / (62.0 * unit) + seed * 6.283 + t * 5.0),
             cos(c.x / (54.0 * unit) + seed * 4.0 + t * 4.0)
         ) * lift * 11.0 * unit;
-        float r = mix(a.radii.x, a.radii.y, e) * (1.0 - 0.38 * lift);
+        float r = mix(a.radii.x, a.radii.y, e) * (1.0 - 0.38 * lift) * dotScale;
         float reach = r + 1.25;
         float2 corner = float2(a.extra.xy) * 2.0 - 1.0;
         v.position = c + corner * reach;
@@ -63,6 +64,7 @@ private const val MeshVertex = """
 private const val ColourVertex = """
     uniform float t;
     uniform float unit;
+    uniform float dotScale;
 
     Varyings main(const Attributes a) {
         Varyings v;
@@ -77,7 +79,7 @@ private const val ColourVertex = """
             sin(c.y / (62.0 * unit) + seed * 6.283 + t * 5.0),
             cos(c.x / (54.0 * unit) + seed * 4.0 + t * 4.0)
         ) * lift * 11.0 * unit;
-        float r = mix(a.radii.x, a.radii.y, e) * (1.0 - 0.38 * lift);
+        float r = mix(a.radii.x, a.radii.y, e) * (1.0 - 0.38 * lift) * dotScale;
         float reach = r + 1.25;
         float2 corner = float2(a.extra.xy) * 2.0 - 1.0;
         v.position = c + corner * reach;
@@ -128,10 +130,11 @@ private const val OPAQUE: Byte = -1
 class DotMorph private constructor(private val meshes: List<Mesh>) {
     private val paint = Paint().apply { color = android.graphics.Color.WHITE }
 
-    /** [t]: 0 is the first print, 0.94 and on the second. */
-    fun draw(canvas: android.graphics.Canvas, t: Float) {
+    /** [t]: 0 is the first print, 0.94 and on the second. [dotScale] swells dots gently in place. */
+    fun draw(canvas: android.graphics.Canvas, t: Float, dotScale: Float = 1f) {
         for (mesh in meshes) {
             mesh.setFloatUniform("t", t)
+            mesh.setFloatUniform("dotScale", dotScale)
             canvas.drawMesh(mesh, BlendMode.MODULATE, paint)
         }
     }
@@ -331,6 +334,7 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
                 chunk.limit(count * 6)
                 val mesh = Mesh(spec, Mesh.TRIANGLES, vertices.slice().order(ByteOrder.nativeOrder()), count * 4, chunk.slice(), bounds)
                 mesh.setFloatUniform("unit", density)
+                mesh.setFloatUniform("dotScale", 1f)
                 meshes += mesh
                 first += count
             }
@@ -342,6 +346,6 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
 /** Draws [morph] at the [progress] read each frame: only this layer redraws while it runs. */
 @RequiresApi(34)
 @Composable
-fun DotMorphLayer(morph: DotMorph, progress: () -> Float, modifier: Modifier = Modifier) {
-    Canvas(modifier) { morph.draw(drawContext.canvas.nativeCanvas, progress()) }
+fun DotMorphLayer(morph: DotMorph, progress: () -> Float, modifier: Modifier = Modifier, dotScale: (() -> Float)? = null) {
+    Canvas(modifier) { morph.draw(drawContext.canvas.nativeCanvas, progress(), dotScale?.invoke() ?: 1f) }
 }

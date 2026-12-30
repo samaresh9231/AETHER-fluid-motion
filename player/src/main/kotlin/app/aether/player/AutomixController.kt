@@ -1297,9 +1297,22 @@ class AutomixController(
         val currentItem = player.currentMediaItem
         val nextIndex = player.nextMediaItemIndex
         val nextItem = if (nextIndex == C.INDEX_UNSET) null else player.getMediaItemAt(nextIndex)
+        val currentAnalysis = currentItem?.let { analysisFor(it) }
         AutomixState.smartAnalysis.value = SmartAnalysis(
-            current = currentItem?.let { stateOf(it, analysisFor(it)) } ?: TrackAnalysisState.WAITING,
+            current = currentItem?.let { stateOf(it, currentAnalysis ?: TrackAnalysis()) } ?: TrackAnalysisState.WAITING,
             next = nextItem?.let { stateOf(it, analysisFor(it)) } ?: TrackAnalysisState.WAITING,
+        )
+        AutomixState.publishBeatClock(
+            if (AutomixState.smartFadeEnabled.value && currentItem != null && currentAnalysis != null && currentAnalysis.isUsable && currentAnalysis.beatInterval > 0.0) {
+                BeatClock(
+                    trackId = currentItem.mediaId,
+                    beatIntervalSec = currentAnalysis.beatInterval,
+                    firstBeatSec = currentAnalysis.firstBeat,
+                    beatConfidence = currentAnalysis.beatConfidence,
+                )
+            } else {
+                null
+            },
         )
     }
 

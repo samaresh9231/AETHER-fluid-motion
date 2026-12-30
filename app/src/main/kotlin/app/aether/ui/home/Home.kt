@@ -197,6 +197,30 @@ private const val RimLightFadeMs = 1_100
 /** Cover resolution sampled for the statue's rim light colour (kept small for speed). */
 private const val RimPalettePx = 128
 
+/**
+ * Maximum dot radius swell fraction on a beat (0.04 = +4%). Kept below 0.055 so bright highlights
+ * (base radius 0.66 * dotPx, diagonal neighbour distance 1.414 * dotPx) keep crisp dark separation.
+ */
+private const val MaxBeatSwell = 0.04f
+
+/** Maximum dot radius swell fraction during the slow breathing fallback (no beat data / low confidence). */
+private const val MaxBreathSwell = 0.025f
+
+/** Full breathing cycle length, in seconds. */
+private const val BreathPeriodSec = 4.2f
+
+/** Minimum Automix beat confidence required to pulse on beats (matches Automix's MIN_BEATMATCH_CONFIDENCE). */
+private const val MinBeatConfidence = 0.55
+
+/** Target cap for halftone pulse updates (~30 fps) to keep mid-range phones smooth. */
+private const val PulseFrameIntervalNanos = 33_333_333L
+
+/** Speed at which dots ease back to 1.0 when paused or stopped. */
+private const val PauseDecayPerSec = 6.5f
+
+/** Exact peak of exp(-3.8p) * (1 - exp(-26p)), normalizing the beat envelope to 0..1. */
+private const val BeatEnvPeak = 0.646f
+
 private val rimColorCache = object : LinkedHashMap<String, Color>(0, 0.75f, true) {
     override fun removeEldestEntry(eldest: Map.Entry<String, Color>) = size > 64
 }
@@ -485,6 +509,9 @@ private fun Masthead(
     val motionOff = reduce || powerSave
     val container = LocalContainer.current
     val playback by container.playback.state.collectAsStateWithLifecycle()
+    val beatClock by container.playback.automixBeat.collectAsStateWithLifecycle()
+    val blendBeat by container.playback.automixBlendBeat.collectAsStateWithLifecycle()
+    val dotScale = remember { mutableFloatStateOf(1f) }
     val context = LocalContext.current
     val statues = remember { Statues.map { Artwork.single("android.resource://${context.packageName}/$it", 493, 740) } }
     var shown by rememberSaveable { mutableIntStateOf(0) }
@@ -501,6 +528,56 @@ private fun Masthead(
     // Seen: on show, the app in front. Still: seen, and nothing on the screen moving.
     val seen = { onScreen() && !roomsHidden() && resumed.isAtLeast(Lifecycle.State.RESUMED) && box != IntSize.Zero }
     val still = { seen() && settled() && !scrolling() }
+    LaunchedEffect(motionOff) {
+        if (motionOff) {
+            dotScale.floatValue = 1f
+            return@LaunchedEffect
+        }
+        var breathSec = 0f
+        var lastTickNanos = 0L
+        while (true) {
+            // Sleep completely while hidden or while paused and already settled at rest.
+            snapshotFlow { seen() && (playback.isPlaying || dotScale.floatValue > 1.0005f) }.first { it }
+            lastTickNanos = 0L
+            while (seen() && (playback.isPlaying || dotScale.floatValue > 1.0005f)) {
+                val now = withFrameNanos { it }
+                if (lastTickNanos != 0L && now - lastTickNanos < PulseFrameIntervalNanos) continue
+                val dt = if (lastTickNanos == 0L) 0f else ((now - lastTickNanos) / 1e9f).coerceIn(0f, 0.08f)
+                lastTickNanos = now
+                if (!playback.isPlaying) {
+                    val decay = 1f - kotlin.math.exp(-dt * PauseDecayPerSec)
+                    val next = dotScale.floatValue + (1f - dotScale.floatValue) * decay
+                    dotScale.floatValue = if (next <= 1.0005f) 1f else next
+                    continue
+                }
+                val blend = blendBeat
+                val beat = beatClock
+                val trackId = playback.current?.id?.value
+                val target: Float = when {
+                    blend != null && blend.playing && blend.beatMs > 0f -> {
+                        val elapsedMs = (now - blend.beatAnchorNanos) / 1_000_000.0
+                        val phase = ((((elapsedMs / blend.beatMs.toDouble()) % 1.0) + 1.0) % 1.0).toFloat()
+                        val env = kotlin.math.exp(-phase * 3.8f) * (1f - kotlin.math.exp(-phase * 26f))
+                        1f + MaxBeatSwell * (env / BeatEnvPeak).coerceIn(0f, 1f)
+                    }
+                    beat != null && beat.trackId == trackId && beat.beatIntervalSec > 0.0 && beat.beatConfidence >= MinBeatConfidence -> {
+                        val posSec = container.playback.positionNow() / 1000.0
+                        val phase = ((((posSec - beat.firstBeatSec) / beat.beatIntervalSec) % 1.0) + 1.0).toFloat()
+                        val env = kotlin.math.exp(-phase * 3.8f) * (1f - kotlin.math.exp(-phase * 26f))
+                        1f + MaxBeatSwell * (env / BeatEnvPeak).coerceIn(0f, 1f)
+                    }
+                    else -> {
+                        breathSec += dt
+                        if (breathSec >= BreathPeriodSec) breathSec -= BreathPeriodSec
+                        val breath = 0.5f - 0.5f * kotlin.math.cos((2.0 * kotlin.math.PI * breathSec / BreathPeriodSec).toFloat())
+                        1f + MaxBreathSwell * breath
+                    }
+                }
+                dotScale.floatValue = target
+            }
+            if (!seen()) dotScale.floatValue = 1f
+        }
+    }
     if (statues.size > 1 && !reduce) LaunchedEffect(statues) {
         while (true) {
             // Held: counted only while it can be seen.
@@ -575,6 +652,7 @@ private fun Masthead(
                         }
                     },
                     sizeHintPx = 1080,
+                    dotScale = { dotScale.floatValue },
                 )
             }
             coming?.let { next ->
@@ -586,6 +664,7 @@ private fun Masthead(
                             alpha = emerge.value * 0.92f * (if (morph != null) ramp(change.floatValue, 0.94f, 1f) else change.floatValue)
                         },
                         sizeHintPx = 1080,
+                        dotScale = { dotScale.floatValue },
                     )
                 }
             }
@@ -596,6 +675,7 @@ private fun Masthead(
                     Modifier.fillMaxSize().graphicsLayer {
                         alpha = 0.92f * ramp(change.floatValue, 0f, 0.05f) * (1f - ramp(change.floatValue, 0.94f, 1f))
                     },
+                    dotScale = { dotScale.floatValue },
                 )
             }
             // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow).

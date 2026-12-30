@@ -104,6 +104,18 @@ object AutomixState {
         _blend.value = blend
     }
 
+    private val _beatClock = MutableStateFlow<BeatClock?>(null)
+
+    /**
+     * Real beat grid of the playing track, published when Automix already has a usable analysis for it.
+     * Null when Automix is off, unanalysed, or yielded no usable beat interval.
+     */
+    val beatClock: StateFlow<BeatClock?> = _beatClock.asStateFlow()
+
+    internal fun publishBeatClock(clock: BeatClock?) {
+        _beatClock.value = clock
+    }
+
     /**
      * Debug builds only (`--es aether.preview morph`): the cover's morph from [fromId] to [toId] over
      * [seconds], as a mix would drive it, with the music left as it is. For looking at it and timing
@@ -119,6 +131,14 @@ object AutomixState {
         }
     }
 }
+
+/** Beat grid timing for the currently playing track, in the track's own timeline seconds. */
+data class BeatClock(
+    val trackId: String,
+    val beatIntervalSec: Double,
+    val firstBeatSec: Double,
+    val beatConfidence: Double,
+)
 
 /**
  * An Automix transition in flight, from [fromId] to [toId]. [progress] is where it was at
