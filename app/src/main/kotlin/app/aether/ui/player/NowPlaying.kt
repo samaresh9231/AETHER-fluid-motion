@@ -2678,10 +2678,12 @@ FallbackPuffSpec(0.91f, 0.46f, 3.6f, 0.50f, 0.54f, false),
  *     highlight -> primary -> secondary as they age.
  *  5. A short screen-edge vignette pulse so the whole room feels lit.
  *
- * Timeline (1.6 s): 0-90 ms sky flash, 60-260 ms bolt strikes down,
- * 180-520 ms impact flash + shockwave, sparks fly 200-1600 ms,
- * cloud glow decays to nothing by ~1.4 s. At rest it draws nothing
- * and costs zero frames.
+ * Timeline (2.8 s): 0-340 ms storm cloud gathers + soft sheet flash,
+ * 110-500 ms primary bolt strikes wide across the sky, 420-1620 ms impact
+ * flash + dual shockwaves expand past the screen edges, staggered flanking
+ * arcs + echo restrike roll through 0.24-0.82, embers drift across the
+ * full frame 0.12-1.00, and the volumetric cloud dissolves seamlessly to 0
+ * by 2.8 s. At rest it draws nothing and costs zero frames.
  */
 @Composable
 fun ThorEntryThunder(
@@ -2708,14 +2710,16 @@ fun ThorEntryThunder(
         }
         struck = trackId
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 1400, easing = androidx.compose.animation.core.LinearEasing))
+        progress.animateTo(1f, tween(durationMillis = 2800, easing = androidx.compose.animation.core.LinearEasing))
     }
 
     val idle by remember { derivedStateOf { progress.value >= 0.999f } }
 
     val seed = remember(trackId) { trackId.hashCode() }
     val bolt = remember(seed) { buildThunderBolt(seed) }
-    val echo = remember(seed) { buildThunderBolt(seed * 17 + 3) }
+    val echo = remember(seed) { buildThunderBolt(seed * 17 + 3, spreadOffsetX = 0.18f, endY = 0.56f) }
+    val leftArc = remember(seed) { buildThunderArc(seed * 31 + 11, side = -1f) }
+    val rightArc = remember(seed) { buildThunderArc(seed * 47 + 23, side = 1f) }
     val sparks = remember(seed) { buildThunderSparks(seed) }
     val shader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2730,12 +2734,14 @@ fun ThorEntryThunder(
 
     Canvas(modifier) {
         val p = progress.value
-        // Envelope curves -------------------------------------------------------
-    val skyFlash = thunderPulse(p, 0f, 0.10f) * 0.55f + thunderPulse(p, 0.16f, 0.30f) * 0.35f
-    val strike = thunderSmoothstep(0.04f, 0.17f, p)              // bolt grows downward
-    val boltLife = (1f - thunderSmoothstep(0.34f, 0.72f, p)) * thunderFlicker(p)
-    val impact = thunderPulse(p, 0.15f, 0.42f)
-    val cloud = (1f - thunderSmoothstep(0.45f, 0.92f, p)) * thunderSmoothstep(0f, 0.08f, p)
+        // Smooth overlapping envelope curves for a seamless 2.8s roll
+        val skyFlash = thunderPulse(p, 0f, 0.18f) * 0.48f +
+            thunderPulse(p, 0.12f, 0.40f) * 0.36f +
+            thunderPulse(p, 0.34f, 0.62f) * 0.22f
+        val strike = thunderSmoothstep(0.03f, 0.16f, p)              // bolt grows downward
+        val boltLife = (1f - thunderSmoothstep(0.32f, 0.80f, p)) * thunderFlicker(p)
+        val impact = thunderPulse(p, 0.11f, 0.58f)
+        val cloud = thunderSmoothstep(0f, 0.14f, p) * (1f - thunderSmoothstep(0.42f, 0.98f, p))
 
         val w = size.width
         val h = size.height
@@ -2754,7 +2760,7 @@ fun ThorEntryThunder(
             cloudLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
             cloudLayer.record(size = IntSize(lowW, lowH)) {
                 shader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())
-                shader.setFloatUniform("iTime", p * 1.6f)
+                shader.setFloatUniform("iTime", p * 2.2f)
                 shader.setFloatUniform("iIntensity", cloud)
                 shader.setFloatUniform("iImpact", impactPoint.x * sx, impactPoint.y * sy)
                 shader.setFloatUniform("iColor1", primary.red, primary.green, primary.blue)
@@ -2767,12 +2773,13 @@ fun ThorEntryThunder(
             }
         }
 
-        // 2) Sky flash ------------------------------------------------------
+        // 2) Full-sky sheet flash -------------------------------------------
         if (skyFlash > 0.003f) {
             drawRect(
                 brush = Brush.verticalGradient(
-                    0f to highlight.copy(alpha = 0.30f * skyFlash),
-                    0.45f to primary.copy(alpha = 0.14f * skyFlash),
+                    0f to highlight.copy(alpha = 0.32f * skyFlash),
+                    0.42f to primary.copy(alpha = 0.18f * skyFlash),
+                    0.78f to secondary.copy(alpha = 0.07f * skyFlash),
                     1f to Color.Transparent,
                 ),
                 size = size,
@@ -2780,32 +2787,49 @@ fun ThorEntryThunder(
             )
         }
 
-        // 3) Branching lightning -------------------------------------------
+        // 3) Branching lightning & wide flanking arcs ----------------------
         if (boltLife > 0.003f && strike > 0.001f) {
-            drawThunderBolt(bolt.trunk, w, h, strike, boltLife, primary, highlight, widthScale = 1f)
+            drawThunderBolt(bolt.trunk, w, h, strike, boltLife, primary, highlight, widthScale = 1.08f)
             bolt.branches.forEachIndexed { i, branch ->
-                val branchLife = boltLife * (1f - thunderSmoothstep(0.22f, 0.5f, p)) * (0.55f + 0.07f * i)
+                val branchLife = boltLife * (1f - thunderSmoothstep(0.24f, 0.68f, p)) * (0.58f + 0.06f * i)
                 if (branchLife > 0.003f) {
-                    drawThunderBolt(branch, w, h, strike, branchLife, secondary, highlight, widthScale = 0.45f)
+                    drawThunderBolt(branch, w, h, strike, branchLife, secondary, highlight, widthScale = 0.50f)
                 }
             }
         }
 
-        // Second strike, offset in time, for a one-two hit.
-        val second = thunderPulse(p, 0.36f, 0.62f)
-        if (second > 0.003f) {
-            drawThunderBolt(echo.trunk, w, h, thunderSmoothstep(0.36f, 0.44f, p), second, secondary, highlight, widthScale = 0.85f)
+        // Left & right wide atmospheric arcs fanning across the full viewport.
+        val leftLife = thunderPulse(p, 0.16f, 0.68f) * thunderFlicker(p + 0.07f)
+        if (leftLife > 0.003f) {
+            drawThunderBolt(leftArc.trunk, w, h, thunderSmoothstep(0.14f, 0.30f, p), leftLife * 0.72f, secondary, highlight, widthScale = 0.72f)
+            leftArc.branches.forEach { branch ->
+                drawThunderBolt(branch, w, h, thunderSmoothstep(0.18f, 0.34f, p), leftLife * 0.42f, primary, highlight, widthScale = 0.38f)
+            }
+        }
+        val rightLife = thunderPulse(p, 0.24f, 0.76f) * thunderFlicker(p + 0.19f)
+        if (rightLife > 0.003f) {
+            drawThunderBolt(rightArc.trunk, w, h, thunderSmoothstep(0.22f, 0.38f, p), rightLife * 0.72f, secondary, highlight, widthScale = 0.72f)
+            rightArc.branches.forEach { branch ->
+                drawThunderBolt(branch, w, h, thunderSmoothstep(0.26f, 0.42f, p), rightLife * 0.42f, primary, highlight, widthScale = 0.38f)
+            }
         }
 
-        // 4) Impact flash + shockwave --------------------------------------
+        // Rolling echo restrike, offset in time and space, for a seamless lingering finish.
+        val second = thunderPulse(p, 0.38f, 0.82f)
+        if (second > 0.003f) {
+            drawThunderBolt(echo.trunk, w, h, thunderSmoothstep(0.38f, 0.50f, p), second * 0.85f, secondary, highlight, widthScale = 0.82f)
+        }
+
+        // 4) Wide impact flash + dual expanding shockwaves -----------------
         if (impact > 0.003f) {
-            val flashR = w * (0.22f + 0.55f * thunderSmoothstep(0.15f, 0.42f, p))
+            val flashR = w * (0.28f + 0.96f * thunderSmoothstep(0.11f, 0.58f, p))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.85f * impact),
-                        highlight.copy(alpha = 0.55f * impact),
-                        primary.copy(alpha = 0.22f * impact),
+                        Color.White.copy(alpha = 0.78f * impact),
+                        highlight.copy(alpha = 0.54f * impact),
+                        primary.copy(alpha = 0.26f * impact),
+                        secondary.copy(alpha = 0.09f * impact),
                         Color.Transparent,
                     ),
                     center = impactPoint,
@@ -2815,52 +2839,63 @@ fun ThorEntryThunder(
                 center = impactPoint,
                 blendMode = BlendMode.Screen,
             )
-            val ringT = thunderSmoothstep(0.16f, 0.62f, p)
+            val ringT = thunderSmoothstep(0.12f, 0.78f, p)
             if (ringT in 0.001f..0.999f) {
-                val ringR = w * (0.06f + 0.62f * ringT)
+                val ringR = w * (0.06f + 1.12f * ringT)
                 drawCircle(
-                    color = highlight.copy(alpha = 0.5f * (1f - ringT) * (1f - ringT)),
+                    color = highlight.copy(alpha = 0.46f * (1f - ringT) * (1f - ringT)),
                     radius = ringR,
                     center = impactPoint,
-                    style = Stroke(width = (3.2f * (1f - ringT) + 0.6f)),
+                    style = Stroke(width = (3.4f * (1f - ringT) + 0.6f)),
                     blendMode = BlendMode.Screen,
                 )
                 drawCircle(
-                    color = primary.copy(alpha = 0.28f * (1f - ringT)),
-                    radius = ringR * 0.82f,
+                    color = primary.copy(alpha = 0.26f * (1f - ringT)),
+                    radius = ringR * 0.84f,
                     center = impactPoint,
-                    style = Stroke(width = 7f * (1f - ringT) + 1f),
+                    style = Stroke(width = 8.5f * (1f - ringT) + 1f),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            val ring2T = thunderSmoothstep(0.28f, 0.94f, p)
+            if (ring2T in 0.001f..0.999f) {
+                val ring2R = w * (0.08f + 1.04f * ring2T)
+                drawCircle(
+                    color = secondary.copy(alpha = 0.30f * (1f - ring2T) * (1f - ring2T)),
+                    radius = ring2R,
+                    center = impactPoint,
+                    style = Stroke(width = 4.2f * (1f - ring2T) + 0.6f),
                     blendMode = BlendMode.Screen,
                 )
             }
         }
 
-        // 5) Sparks / embers -------------------------------------------------
-        val sparkT = ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
+        // 5) Wide drifting sparks / embers ---------------------------------
+        val sparkT = ((p - 0.11f) / 0.89f).coerceIn(0f, 1f)
         if (sparkT > 0f) {
             sparks.forEach { s ->
                 val t = ((sparkT - s.delay) / (1f - s.delay)).coerceIn(0f, 1f)
                 if (t <= 0f || t >= 1f) return@forEach
-                val drag = 1f - exp(-2.6f * t)
-                val x = impactPoint.x + s.vx * w * drag / 2.6f
-                val y = impactPoint.y + s.vy * h * drag / 2.6f + 0.5f * 0.55f * h * t * t
+                val drag = 1f - exp(-1.85f * t)
+                val x = impactPoint.x + s.vx * w * drag / 1.85f
+                val y = impactPoint.y + s.vy * h * drag / 1.85f + 0.5f * 0.42f * h * t * t
                 val twinkle = 0.65f + 0.35f * sin((t * s.twinkleFreq + s.phase) * PI.toFloat() * 2f)
-                val alpha = (1f - t).pow(1.4f) * twinkle
+                val alpha = thunderSmoothstep(0f, 0.08f, t) * (1f - t).pow(1.35f) * twinkle
                 if (alpha <= 0.01f) return@forEach
                 val col = when {
                     t < 0.25f -> thunderLerpColor(Color.White, highlight, t / 0.25f)
                     t < 0.6f -> thunderLerpColor(highlight, primary, (t - 0.25f) / 0.35f)
                     else -> thunderLerpColor(primary, secondary, (t - 0.6f) / 0.4f)
                 }
-                val r = s.radius * (1f - 0.55f * t)
+                val r = s.radius * (1f - 0.50f * t)
                 // Halo then hot core: reads as a real ember, not a dot.
-                drawCircle(col.copy(alpha = alpha * 0.28f), r * 3.2f, Offset(x, y), blendMode = BlendMode.Screen)
+                drawCircle(col.copy(alpha = alpha * 0.28f), r * 3.4f, Offset(x, y), blendMode = BlendMode.Screen)
                 drawCircle(col.copy(alpha = alpha), r, Offset(x, y), blendMode = BlendMode.Screen)
                 // Short motion streak opposite the velocity.
-                val streak = 0.012f * (1f - t)
+                val streak = 0.014f * (1f - t)
                 drawLine(
                     col.copy(alpha = alpha * 0.5f),
-                    Offset(x - s.vx * w * streak, y - (s.vy + 0.55f * t) * h * streak),
+                    Offset(x - s.vx * w * streak, y - (s.vy + 0.42f * t) * h * streak),
                     Offset(x, y),
                     strokeWidth = r * 0.9f,
                     cap = StrokeCap.Round,
@@ -2869,14 +2904,14 @@ fun ThorEntryThunder(
             }
         }
 
-        // 6) Edge vignette pulse --------------------------------------------
-        val vignette = thunderPulse(p, 0.12f, 0.55f)
+        // 6) Full-room ambient edge pulse ----------------------------------
+        val vignette = thunderPulse(p, 0.06f, 0.94f)
         if (vignette > 0.003f) {
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.Transparent, primary.copy(alpha = 0.20f * vignette)),
+                    colors = listOf(Color.Transparent, primary.copy(alpha = 0.22f * vignette), secondary.copy(alpha = 0.14f * vignette)),
                     center = Offset(w / 2f, h / 2f),
-                    radius = max(w, h) * 0.72f,
+                    radius = max(w, h) * 0.95f,
                 ),
                 size = size,
                 blendMode = BlendMode.Screen,
@@ -2891,27 +2926,53 @@ fun ThorEntryThunder(
 
 private class ThunderBoltGeometry(val trunk: List<Offset>, val branches: List<List<Offset>>)
 
-private fun buildThunderBolt(seed: Int): ThunderBoltGeometry {
+private fun buildThunderBolt(seed: Int, spreadOffsetX: Float = 0f, endY: Float = 0.38f): ThunderBoltGeometry {
     val rnd = Random(seed)
-    val topX = 0.5f + (rnd.nextFloat() - 0.5f) * 0.16f
+    val dirSign = if (rnd.nextBoolean()) 1f else -1f
+    val topX = (0.5f + dirSign * spreadOffsetX + (rnd.nextFloat() - 0.5f) * 0.28f).coerceIn(0.06f, 0.94f)
     val trunk = thunderDisplace(
-        start = Offset(topX, -0.04f),
-        end = Offset(0.5f, 0.38f),
-        roughness = 0.085f,
+        start = Offset(topX, -0.05f),
+        end = Offset(0.5f + (rnd.nextFloat() - 0.5f) * 0.08f, endY),
+        roughness = 0.095f,
         depth = 6,
         rnd = rnd,
     )
     val branches = ArrayList<List<Offset>>()
-    val branchCount = 5 + rnd.nextInt(3)
+    val branchCount = 8 + rnd.nextInt(4)
     repeat(branchCount) {
-        val at = 0.25f + rnd.nextFloat() * 0.6f
+        val at = 0.14f + rnd.nextFloat() * 0.74f
         val origin = thunderPointAlong(trunk, at)
         val dir = if (rnd.nextBoolean()) 1f else -1f
         val end = Offset(
-            (origin.x + dir * (0.14f + rnd.nextFloat() * 0.24f)).coerceIn(0.02f, 0.98f),
-            (origin.y + 0.10f + rnd.nextFloat() * 0.20f).coerceAtMost(0.72f),
+            (origin.x + dir * (0.22f + rnd.nextFloat() * 0.38f)).coerceIn(0.0f, 1.0f),
+            (origin.y + 0.14f + rnd.nextFloat() * 0.30f).coerceAtMost(0.88f),
         )
-        branches += thunderDisplace(origin, end, roughness = 0.05f, depth = 5, rnd = rnd)
+        branches += thunderDisplace(origin, end, roughness = 0.062f, depth = 5, rnd = rnd)
+    }
+    return ThunderBoltGeometry(trunk, branches)
+}
+
+/** Wide atmospheric lightning arc sweeping diagonally from the upper side corners toward the outer room. */
+private fun buildThunderArc(seed: Int, side: Float): ThunderBoltGeometry {
+    val rnd = Random(seed)
+    val startX = if (side < 0f) 0.08f + rnd.nextFloat() * 0.20f else 0.72f + rnd.nextFloat() * 0.20f
+    val endX = if (side < 0f) 0.02f + rnd.nextFloat() * 0.30f else 0.68f + rnd.nextFloat() * 0.30f
+    val endY = 0.60f + rnd.nextFloat() * 0.28f
+    val trunk = thunderDisplace(
+        start = Offset(startX, -0.04f),
+        end = Offset(endX, endY),
+        roughness = 0.075f,
+        depth = 6,
+        rnd = rnd,
+    )
+    val branches = ArrayList<List<Offset>>()
+    repeat(3) {
+        val origin = thunderPointAlong(trunk, 0.25f + rnd.nextFloat() * 0.50f)
+        val end = Offset(
+            (origin.x - side * (0.12f + rnd.nextFloat() * 0.22f)).coerceIn(0.0f, 1.0f),
+            (origin.y + 0.10f + rnd.nextFloat() * 0.22f).coerceAtMost(0.92f),
+        )
+        branches += thunderDisplace(origin, end, roughness = 0.048f, depth = 4, rnd = rnd)
     }
     return ThunderBoltGeometry(trunk, branches)
 }
@@ -2994,16 +3055,16 @@ private class ThunderSpark(
 
 private fun buildThunderSparks(seed: Int): List<ThunderSpark> {
     val rnd = Random(seed * 31 + 7)
-    return List(360) {
+    return List(480) {
         val angle = rnd.nextFloat() * PI.toFloat() * 2f
-        // Bias upward/outward like a strike throwing embers off the cover.
-        val speed = 0.35f + rnd.nextFloat().pow(1.6f) * 1.5f
+        // Bias upward/outward like a wide strike throwing embers past the screen edges.
+        val speed = 0.42f + rnd.nextFloat().pow(1.45f) * 1.95f
         ThunderSpark(
             vx = cos(angle) * speed,
-            vy = sin(angle) * speed * 0.72f - 0.35f,
-            radius = 0.9f + rnd.nextFloat() * 2.4f,
-            delay = rnd.nextFloat() * 0.12f,
-            twinkleFreq = 2f + rnd.nextFloat() * 6f,
+            vy = sin(angle) * speed * 0.78f - 0.30f,
+            radius = 0.9f + rnd.nextFloat() * 2.5f,
+            delay = rnd.nextFloat() * 0.24f,
+            twinkleFreq = 2f + rnd.nextFloat() * 7f,
             phase = rnd.nextFloat(),
         )
     }
@@ -3098,26 +3159,26 @@ half4 main(float2 fragCoord) {
         fbm(p * 3.0 + 2.4 * q + float2(1.7, 9.2) + iTime * 0.18),
         fbm(p * 3.0 + 2.4 * q + float2(8.3, 2.8) - iTime * 0.14)
     );
-    float cloud = fbm(p * 3.2 + 2.6 * r);
-    float topMask = 1.0 - smoothstep(0.05, 0.85, uv.y);
-    float density = clamp(cloud * 1.25 - 0.18, 0.0, 1.0) * topMask;
+    float cloud = fbm(p * 3.0 + 2.5 * r);
+    float topMask = 1.0 - smoothstep(0.18, 0.99, uv.y);
+    float density = clamp(cloud * 1.28 - 0.14, 0.0, 1.0) * topMask;
 
-    // Volumetric light: glow radiating from the impact point, scattered
-    // through the cloud density so bright cores sit inside thick cloud.
+    // Wide volumetric light: glow rolls seamlessly across the whole screen
+    // from the impact point, scattered through the cloud density.
     float2 impactUv = iImpact / iResolution;
     float dist = length((uv - impactUv) * float2(aspect, 1.0));
-    float scatter = exp(-dist * 2.6) * (0.35 + 0.85 * density);
-    float core = exp(-dist * 7.0);
+    float scatter = exp(-dist * 1.45) * (0.42 + 0.88 * density);
+    float core = exp(-dist * 3.8);
 
-    // In-cloud lightning veins: ridged noise lit from within.
-    float veins = 1.0 - abs(2.0 * fbm(p * 5.5 + 3.0 * r + iTime * 0.6) - 1.0);
-    veins = pow(clamp(veins, 0.0, 1.0), 6.0) * density;
+    // In-cloud lightning veins: broader ridged noise lit from within.
+    float veins = 1.0 - abs(2.0 * fbm(p * 5.0 + 2.9 * r + iTime * 0.52) - 1.0);
+    veins = pow(clamp(veins, 0.0, 1.0), 4.5) * density;
 
     float3 col = mix(iColor2, iColor1, clamp(q.y * 1.3, 0.0, 1.0));
-    col = mix(col, iColor3, clamp(scatter * 0.8 + veins * 0.9, 0.0, 1.0));
-    col += float3(1.0) * core * 0.55;
+    col = mix(col, iColor3, clamp(scatter * 0.82 + veins * 0.92, 0.0, 1.0));
+    col += float3(1.0) * core * 0.48;
 
-    float alpha = clamp((density * 0.42 + scatter * 0.55 + veins * 0.65 + core * 0.5) * iIntensity, 0.0, 0.92);
+    float alpha = clamp((density * 0.44 + scatter * 0.58 + veins * 0.68 + core * 0.44) * iIntensity, 0.0, 0.90);
     return half4(clamp(col, 0.0, 1.0) * alpha, alpha);
 }
 """
