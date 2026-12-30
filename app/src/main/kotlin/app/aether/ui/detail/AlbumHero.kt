@@ -173,10 +173,10 @@ private val CoverFade = Brush.verticalGradient(
 )
 
 private val CoverFadeLight = Brush.verticalGradient(
-    0f to Color(0xFFFAFAF8).copy(alpha = 0.42f),
+    0f to Color(0xFFF3F2EE).copy(alpha = 0.42f),
     0.22f to Color.Transparent,
     0.44f to Color.Transparent,
-    0.64f to Color(0xFFFAFAF8).copy(alpha = 0.55f),
-    0.82f to Color(0xFFFAFAF8).copy(alpha = 0.88f),
-    1f to Color(0xFFFAFAF8),
+    0.64f to Color(0xFFF3F2EE).copy(alpha = 0.55f),
+    0.82f to Color(0xFFF3F2EE).copy(alpha = 0.88f),
+    1f to Color(0xFFF3F2EE),
 )

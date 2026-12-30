@@ -58,7 +58,9 @@ import app.aether.core.designsystem.art.PictureState
 import app.aether.core.designsystem.art.SoftBlur
 import app.aether.core.designsystem.art.arrival
 import app.aether.core.designsystem.art.rememberPictureState
+import app.aether.core.designsystem.theme.ElevationLevel
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.layeredShadow
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.Artwork
 import kotlinx.coroutines.launch
@@ -262,7 +264,10 @@ fun FolderCard(
                     },
             ) {
                 Spacer(
-                    Modifier.matchParentSize().drawWithCache {
+                    Modifier
+                        .matchParentSize()
+                        .layeredShadow(FolderFrontShape, ElevationLevel.Medium, press = { press.value })
+                        .drawWithCache {
                         val w = size.width.roundToInt()
                         val h = size.height.roundToInt()
                         val frontPath = outlinePath(FolderFrontShape, size, layoutDirection, this)

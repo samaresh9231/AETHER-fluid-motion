@@ -38,7 +38,10 @@ import app.aether.core.designsystem.glass.GlassWeight
 import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.glass.translucent
 import app.aether.core.designsystem.theme.Corners
+import androidx.compose.foundation.border
+import app.aether.core.designsystem.theme.ElevationLevel
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.layeredShadow
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.Album
@@ -204,8 +207,10 @@ fun LinkTile(title: String, picture: String?, onClick: () -> Unit, modifier: Mod
     Box(
         modifier
             .aspectRatio(1.16f)
+            .layeredShadow(Corners.Medium, ElevationLevel.Medium)
             .clip(Corners.Medium)
             .background(colors.surface)
+            .then(if (colors.isLight) Modifier.border(1.dp, colors.hairline, Corners.Medium) else Modifier)
             .quietClick(onClick),
     ) {
         if (picture != null) {

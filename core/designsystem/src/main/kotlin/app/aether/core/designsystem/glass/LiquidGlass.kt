@@ -71,8 +71,10 @@ import app.aether.core.designsystem.glass.backdrop.highlight.HighlightElement
 import app.aether.core.designsystem.glass.backdrop.internal.ShapeProvider
 import app.aether.core.designsystem.glass.backdrop.shadow.Shadow
 import androidx.compose.ui.draw.shadow
+import app.aether.core.designsystem.theme.ElevationLevel
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.LocalAetherColors
+import app.aether.core.designsystem.theme.layeredShadow
 import com.kyant.shapes.RoundedRectangularShape
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -338,15 +340,14 @@ fun Modifier.liquidGlass(
     val growPx = with(density) { 6.dp.toPx() }
     val deform = liquidDeform(state, growPx)
     if (colors.isLight) {
-        val elevation = when (weight) {
-            GlassWeight.Pane -> 10.dp
-            GlassWeight.Control -> 4.dp
-            GlassWeight.Key -> 2.dp
-            GlassWeight.Hairline -> 1.dp
+        val level = when (weight) {
+            GlassWeight.Control -> app.aether.core.designsystem.theme.ElevationLevel.High
+            GlassWeight.Pane -> app.aether.core.designsystem.theme.ElevationLevel.Medium
+            GlassWeight.Key, GlassWeight.Hairline -> app.aether.core.designsystem.theme.ElevationLevel.Low
         }
         return this
             .then(if (deform != null) Modifier.graphicsLayer(deform) else Modifier)
-            .shadow(elevation = elevation, shape = shape, clip = false, ambientColor = colors.shadow, spotColor = colors.shadow)
+            .layeredShadow(shape, level, press = state?.let { s -> { s.press.value } })
             .background(colors.surface, shape)
             .border(1.dp, colors.hairline, shape)
     }

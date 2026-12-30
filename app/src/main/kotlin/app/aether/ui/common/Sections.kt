@@ -90,7 +90,7 @@ fun QuickPicks(tracks: List<Track>) {
             state = state,
             flingBehavior = rememberSnapFlingBehavior(state),
             modifier = Modifier.fillMaxWidth().edgeRefraction(state, edgeFraction = 0.12f, liftFraction = 0.06f),
-            contentPadding = PaddingValues(horizontal = Space.edge, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = Space.edge, vertical = 22.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(columns) { column ->

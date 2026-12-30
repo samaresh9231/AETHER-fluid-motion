@@ -360,6 +360,44 @@ private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modi
     )
 }
 
+/**
+ * Soft silhouette-following shadow behind the masked light-mode statue (follows head, shoulders,
+ * wings, and drapery rather than a rectangle). Uses GPU [androidx.compose.ui.graphics.BlurEffect]
+ * on Android 12+ and a gentle tinted silhouette on older versions.
+ */
+@Composable
+private fun StatueShapeShadow(
+    resId: Int,
+    alpha: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val blurPx = with(density) { 18.dp.toPx() }
+    val offsetXPx = with(density) { 5.dp.toPx() }
+    val offsetYPx = with(density) { 12.dp.toPx() }
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(resId),
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+            Color.Black.copy(alpha = 0.16f),
+            androidx.compose.ui.graphics.BlendMode.SrcIn,
+        ),
+        modifier = modifier.graphicsLayer {
+            translationX = offsetXPx
+            translationY = offsetYPx
+            this.alpha = alpha().coerceIn(0f, 1f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                renderEffect = androidx.compose.ui.graphics.BlurEffect(
+                    blurPx,
+                    blurPx,
+                    androidx.compose.ui.graphics.TileMode.Decal,
+                )
+            }
+        },
+    )
+}
+
 /** What Home has loaded past its first page, and the first page it continues ([anchor], its first section's name). */
 private class HomeMore(val anchor: String?, val sections: List<FeedSection>, val next: PageToken?)
 
@@ -666,7 +704,8 @@ private fun Masthead(
             },
         ) {
             if (isLight) {
-                // On warm-white paper, the soft cover-coloured rim wash sits behind the dark ink dots.
+                // On warm off-white paper (#F3F2EE), the soft cover-coloured rim wash sits behind
+                // a silhouette-following drop shadow and the crisp dark ink dots.
                 StatueRimLight(
                     artwork = playback.current?.artwork ?: Artwork.None,
                     motionOff = motionOff,
@@ -674,6 +713,17 @@ private fun Masthead(
                         if (!seen()) 0f else {
                             val pulse = ((dotScale.floatValue - 1f) / MaxBeatSwell).coerceIn(0f, 1f)
                             emerge.value * (0.72f + 0.56f * pulse)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                StatueShapeShadow(
+                    resId = statueIds[shown],
+                    alpha = {
+                        emerge.value * when {
+                            coming == null -> 1f
+                            morph != null -> 1f - ramp(change.floatValue, 0f, 0.05f)
+                            else -> 1f - change.floatValue
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -872,7 +922,7 @@ private fun Filters(filters: List<FeedFilter>, selected: String?, onScreen: () -
                     placeable.placeWithLayer(0, 0) { translationX = -slide.floatValue }
                 }
             },
-        contentPadding = PaddingValues(horizontal = Space.edge, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = Space.edge, vertical = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(count * Laps, key = { it }) { i ->

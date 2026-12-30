@@ -116,19 +116,19 @@ val DarkColors = AetherColors(
 
 val LightColors = AetherColors(
     isLight = true,
-    ground = Color(0xFFFAFAF8),
+    ground = Color(0xFFF3F2EE),          // warm off-white so pure white cards pop clearly
     surface = Color(0xFFFFFFFF),
-    surfaceMuted = Color(0xFFF2F1ED),
-    textPrimary = Color(0xFF111111),     // ~18.4:1 on #FAFAF8
-    textSecondary = Color(0xFF575753),   // ~6.8:1 on #FAFAF8
-    textTertiary = Color(0xFF6A6A65),    // ~5.2:1 on #FAFAF8 (used for placeholders & metadata)
-    disabledDecor = Color(0xFFD5D4CE),   // decorative/non-text only
+    surfaceMuted = Color(0xFFEBEAE4),
+    textPrimary = Color(0xFF111111),     // ~16.9:1 on #F3F2EE
+    textSecondary = Color(0xFF575753),   // ~6.5:1 on #F3F2EE
+    textTertiary = Color(0xFF6A6A65),    // ~4.9:1 on #F3F2EE (placeholders & metadata)
+    disabledDecor = Color(0xFFD0CFC8),   // decorative/non-text only
     hairline = Color(0x14000000),        // 8% black
     edge = Color(0x24000000),            // 14% black
-    shadow = Color(0x12000000),          // 7% black soft elevation shadow
+    shadow = Color(0x1A000000),          // 10% black wide ambient shadow
     glassTint = Color(0xFFFFFFFF),       // solid white (no transparency/frost in light mode)
-    signal = Color(0xFFD92D20),          // ~5.1:1 on #FAFAF8
-    gold = Color(0xFF8C6B1F),            // burnished antique gold (~5.0:1 on #FAFAF8, WCAG AA)
+    signal = Color(0xFFB42318),          // ~5.9:1 on #F3F2EE (WCAG AA)
+    gold = Color(0xFF7D5E16),            // ~5.4:1 on #F3F2EE (WCAG AA burnished gold)
     halftoneInk = Color(0xFF141412),
 )
 
