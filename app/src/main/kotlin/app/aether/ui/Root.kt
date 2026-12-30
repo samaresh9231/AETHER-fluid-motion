@@ -41,7 +41,15 @@ import app.aether.core.designsystem.component.Haptics
 import app.aether.core.designsystem.component.LocalHaptics
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.glass.LocalReduceMotion
+import android.content.pm.ApplicationInfo
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import app.aether.core.designsystem.theme.Appearance
+import app.aether.core.designsystem.theme.DarkColors
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LightColors
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Motion
 import app.aether.ui.common.LocalContainer
 import app.aether.ui.onboarding.MastheadStyle
@@ -110,6 +118,21 @@ val LocalArrival = staticCompositionLocalOf { Arrival() }
 @Composable
 fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boolean, previewWelcome: Boolean = false) {
     val view = LocalView.current
+    val context = LocalContext.current
+    val debuggable = remember(context) { (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    val appearanceKey by container.settings.appearance.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val colors = when (if (debuggable) Appearance.fromKey(appearanceKey) else Appearance.Dark) {
+        Appearance.Light -> LightColors
+        Appearance.Dark -> DarkColors
+        Appearance.System -> if (systemDark) DarkColors else LightColors
+    }
+    LaunchedEffect(view, colors.isLight) {
+        val window = (view.context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        val controller = androidx.core.view.WindowInsetsControllerCompat(window, view)
+        controller.isAppearanceLightStatusBars = colors.isLight
+        controller.isAppearanceLightNavigationBars = colors.isLight
+    }
     val reducePref by container.settings.reduceMotion.collectAsStateWithLifecycle()
     val reduce = reducePref || systemReducesMotion
     val onboarded by container.settings.onboarded.collectAsStateWithLifecycle()
@@ -164,11 +187,11 @@ fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boo
         LocalHaptics provides haptics,
         LocalReduceMotion provides reduce,
         LocalGlassQuality provides if (simpleGlass) GlassQuality.Simple else GlassQuality.Liquid,
+        LocalAetherColors provides colors,
         LocalArrival provides arrival,
     ) {
-        // No black of its own: the window is already black (the theme), and a second coat was a whole
-        // screen painted again on every frame for nothing.
-        Box(Modifier.fillMaxSize()) {
+        // Dark mode keeps zero overdraw over the black window; light mode paints the solid warm-white ground.
+        Box(if (colors.isLight) Modifier.fillMaxSize().background(colors.ground) else Modifier.fillMaxSize()) {
             if (onboarded) {
                 val blurPx = with(LocalDensity.current) { 22.dp.toPx() }
                 Box(

@@ -127,8 +127,8 @@ private const val OPAQUE: Byte = -1
  * need.
  */
 @RequiresApi(34)
-class DotMorph private constructor(private val meshes: List<Mesh>) {
-    private val paint = Paint().apply { color = android.graphics.Color.WHITE }
+class DotMorph private constructor(private val meshes: List<Mesh>, inkColor: Int) {
+    private val paint = Paint().apply { color = inkColor }
 
     /** [t]: 0 is the first print, 0.94 and on the second. [dotScale] swells dots gently in place. */
     fun draw(canvas: android.graphics.Canvas, t: Float, dotScale: Float = 1f) {
@@ -140,7 +140,7 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
     }
 
     /** The brightness a print's dot screen sees: the same crop and the same tone as [ArtTreatment.Halftone] draws. */
-    private class Print(bitmap: Bitmap, width: Int, height: Int, private val contrast: Float) {
+    private class Print(bitmap: Bitmap, width: Int, height: Int, private val contrast: Float, private val lightPaper: Boolean) {
         /** The picture's own colour at a point of the screen (ARGB). */
         fun colour(x: Float, y: Float): Int =
             pixels[((y - top) / scale).toInt().coerceIn(0, bh - 1) * bw + ((x - left) / scale).toInt().coerceIn(0, bw - 1)]
@@ -155,7 +155,10 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
         fun tone(x: Float, y: Float): Float {
             val c = pixels[((y - top) / scale).toInt().coerceIn(0, bh - 1) * bw + ((x - left) / scale).toInt().coerceIn(0, bw - 1)]
             val l = (0.2126f * ((c shr 16) and 255) + 0.7152f * ((c shr 8) and 255) + 0.0722f * (c and 255)) / 255f
-            return ((l - 0.5f) * contrast + 0.5f).coerceIn(0f, 1f)
+            val t = ((l - 0.5f) * contrast + 0.5f).coerceIn(0f, 1f)
+            if (!lightPaper) return t
+            val a = ((c ushr 24) and 255) / 255f
+            return (1f - t) * a
         }
     }
 
@@ -245,9 +248,9 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
          * [dotPx] apart and [angle] radians, and builds what draws them. Off the main thread. In
          * [colour], each dot is the pictures' own colour where it starts and where it lands; otherwise white.
          */
-        fun build(from: Bitmap, to: Bitmap, width: Int, height: Int, dotPx: Float, angle: Float, contrast: Float, density: Float, colour: Boolean = false): DotMorph {
-            val a = Print(from, width, height, contrast)
-            val b = Print(to, width, height, contrast)
+        fun build(from: Bitmap, to: Bitmap, width: Int, height: Int, dotPx: Float, angle: Float, contrast: Float, density: Float, colour: Boolean = false, lightPaper: Boolean = false): DotMorph {
+            val a = Print(from, width, height, contrast, lightPaper)
+            val b = Print(to, width, height, contrast, lightPaper)
             val s = sin(angle)
             val k = cos(angle)
             // The lattice's reach, from the screen's corners in its own rotated axes.
@@ -338,7 +341,7 @@ class DotMorph private constructor(private val meshes: List<Mesh>) {
                 meshes += mesh
                 first += count
             }
-            return DotMorph(meshes)
+            return DotMorph(meshes, if (lightPaper) 0xFF141412.toInt() else android.graphics.Color.WHITE)
         }
     }
 }

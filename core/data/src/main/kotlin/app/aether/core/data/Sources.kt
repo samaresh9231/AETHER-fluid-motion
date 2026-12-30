@@ -343,6 +343,14 @@ class Settings(context: Context) {
     private val _simpleGlass = flag(SIMPLE_GLASS, true)
     val simpleGlass: StateFlow<Boolean> = _simpleGlass.asStateFlow()
 
+    private val _appearance = MutableStateFlow(prefs.getString(APPEARANCE, "dark") ?: "dark")
+    /** App theme key: "light", "dark", or "system". Defaults to "dark" for existing users. */
+    val appearance: StateFlow<String> = _appearance.asStateFlow()
+    fun setAppearance(mode: String) {
+        prefs.edit().putString(APPEARANCE, mode).apply()
+        _appearance.value = mode
+    }
+
     // The cycle used to open on black and white, with the original second; the rest kept their places.
     private val _artwork = MutableStateFlow(prefs.getInt(ARTWORK_CYCLE, prefs.getInt(ARTWORK, 0).let { if (it <= 1) 0 else it }))
     /** The treatment Now Playing opens with (an index into the cycle). */
@@ -473,6 +481,7 @@ class Settings(context: Context) {
         const val REDUCE_MOTION = "reduce_motion"
         const val EFFICIENT = "efficient"
         const val SIMPLE_GLASS = "simple_glass"
+        const val APPEARANCE = "appearance"
         const val TIMED_LYRICS = "timed_lyrics"
         const val ARTIST_ART = "artist_art"
         const val ADDONS = "addons"

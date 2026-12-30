@@ -68,6 +68,7 @@ import app.aether.core.designsystem.component.SectionHeading
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.glass.LocalReduceMotion
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.songCount
@@ -148,6 +149,22 @@ private val Statues = listOf(
     R.drawable.art_god_aphrodite,
     R.drawable.art_god_dionysus,
 )
+
+/** Foreground-masked counterparts for light mode so only the sculpture gets dark ink dots on warm-white paper. */
+private val LightStatues = listOf(
+    R.drawable.art_light_statue,
+    R.drawable.art_light_god_zeus,
+    R.drawable.art_light_god_hera,
+    R.drawable.art_light_god_apollo,
+    R.drawable.art_light_god_nike,
+    R.drawable.art_light_god_smyrna,
+    R.drawable.art_light_god_artemis,
+    R.drawable.art_light_god_poseidon,
+    R.drawable.art_light_god_athena,
+    R.drawable.art_light_god_hermes,
+    R.drawable.art_light_god_aphrodite,
+    R.drawable.art_light_god_dionysus,
+)
 /** How long each figure is on show before the next may come: time Listen is seen, not time away. */
 private const val StatueHoldMs = 9_000L
 
@@ -172,7 +189,7 @@ private fun ramp(x: Float, from: Float, to: Float) = ((x - from) / (to - from)).
 
 /** The morph from one statue to the next, or null if this phone can't make it (the masthead crossfades instead). */
 @RequiresApi(34)
-private suspend fun dotsBetween(context: Context, from: Int, to: Int, box: IntSize, density: Float): DotMorph? = withContext(Dispatchers.Default) {
+private suspend fun dotsBetween(context: Context, from: Int, to: Int, box: IntSize, density: Float, lightPaper: Boolean = false): DotMorph? = withContext(Dispatchers.Default) {
     runCatching {
         val options = BitmapFactory.Options().apply {
             inScaled = false
@@ -180,7 +197,7 @@ private suspend fun dotsBetween(context: Context, from: Int, to: Int, box: IntSi
         }
         val a = BitmapFactory.decodeResource(context.resources, from, options)
         val b = BitmapFactory.decodeResource(context.resources, to, options)
-        DotMorph.build(a, b, box.width, box.height, StatuePrint.dotDp * density, StatuePrint.angle, StatuePrint.contrast, density).also {
+        DotMorph.build(a, b, box.width, box.height, StatuePrint.dotDp * density, StatuePrint.angle, StatuePrint.contrast, density, lightPaper = lightPaper).also {
             a.recycle()
             b.recycle()
         }
@@ -318,9 +335,10 @@ private fun StatueRimLight(
 @Composable
 private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modifier) {
     if (color == Color.Transparent) return
+    val isLight = LocalAetherColors.current.isLight
     Box(
         modifier
-            .graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
+            .graphicsLayer { this.alpha = (alpha() * if (isLight) 0.55f else 1f).coerceIn(0f, 1f) }
             .drawWithCache {
                 val center = Offset(size.width * 0.5f, size.height * 0.34f)
                 val radius = maxOf(size.width, size.height) * 0.78f
@@ -333,7 +351,10 @@ private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modi
                     radius = radius,
                 )
                 onDrawBehind {
-                    drawRect(brush, blendMode = androidx.compose.ui.graphics.BlendMode.Screen)
+                    drawRect(
+                        brush,
+                        blendMode = if (isLight) androidx.compose.ui.graphics.BlendMode.Multiply else androidx.compose.ui.graphics.BlendMode.Screen,
+                    )
                 }
             },
     )
@@ -505,6 +526,8 @@ private fun Masthead(
     scrolling: () -> Boolean,
     scrollOffset: () -> Int = { 0 },
 ) {
+    val colors = LocalAetherColors.current
+    val isLight = colors.isLight
     val reduce = LocalReduceMotion.current
     val powerSave = rememberPowerSaveMode()
     val motionOff = reduce || powerSave
@@ -514,7 +537,8 @@ private fun Masthead(
     val blendBeat by container.playback.automixBlendBeat.collectAsStateWithLifecycle()
     val dotScale = remember { mutableFloatStateOf(1f) }
     val context = LocalContext.current
-    val statues = remember { Statues.map { Artwork.single("android.resource://${context.packageName}/$it", 493, 740) } }
+    val statueIds = if (isLight) LightStatues else Statues
+    val statues = remember(isLight) { statueIds.map { Artwork.single("android.resource://${context.packageName}/$it", 493, 740) } }
     var shown by rememberSaveable { mutableIntStateOf(0) }
     var coming by remember { mutableStateOf<Int?>(null) }
     // A DotMorph, typed loosely so that phones before Android 14 never load it. They crossfade.
@@ -579,7 +603,7 @@ private fun Masthead(
             if (!seen()) dotScale.floatValue = 1f
         }
     }
-    if (statues.size > 1 && !reduce) LaunchedEffect(statues) {
+    if (statues.size > 1 && !reduce) LaunchedEffect(statues, isLight) {
         while (true) {
             // Held: counted only while it can be seen.
             var held = 0L
@@ -593,7 +617,7 @@ private fun Masthead(
             val next = (shown + 1) % statues.size
             // Everything the change needs is ready before it starts, made off the main thread.
             Pictures.fetch(context, statues[next].url(1080), 1080, software = true)
-            val dots = if (Build.VERSION.SDK_INT >= 34) dotsBetween(context, Statues[shown], Statues[next], box, density) else null
+            val dots = if (Build.VERSION.SDK_INT >= 34) dotsBetween(context, statueIds[shown], statueIds[next], box, density, lightPaper = isLight) else null
             // Making it took a moment: if the page moved meanwhile, it waits for stillness again.
             if (!still()) stillFor(StillBeforeChangeMs, still)
             val spring = if (dots != null) Reassembles else Crossfades
@@ -641,7 +665,21 @@ private fun Masthead(
                 }
             },
         ) {
-            key(shown) {
+            if (isLight) {
+                // On warm-white paper, the soft cover-coloured rim wash sits behind the dark ink dots.
+                StatueRimLight(
+                    artwork = playback.current?.artwork ?: Artwork.None,
+                    motionOff = motionOff,
+                    visibilityAlpha = {
+                        if (!seen()) 0f else {
+                            val pulse = ((dotScale.floatValue - 1f) / MaxBeatSwell).coerceIn(0f, 1f)
+                            emerge.value * (0.72f + 0.56f * pulse)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            key(isLight, shown) {
                 TreatedArtwork(
                     statues[shown],
                     StatuePrint,
@@ -654,10 +692,11 @@ private fun Masthead(
                     },
                     sizeHintPx = 1080,
                     dotScale = { dotScale.floatValue },
+                    lightPaper = isLight,
                 )
             }
             coming?.let { next ->
-                key(next) {
+                key(isLight, next) {
                     TreatedArtwork(
                         statues[next],
                         StatuePrint,
@@ -666,6 +705,7 @@ private fun Masthead(
                         },
                         sizeHintPx = 1080,
                         dotScale = { dotScale.floatValue },
+                        lightPaper = isLight,
                     )
                 }
             }
@@ -679,30 +719,43 @@ private fun Masthead(
                     dotScale = { dotScale.floatValue },
                 )
             }
-            // The room's darkness drawn in from the left, so the figure stands out of it.
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
-            // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow)
-            // and gently pulsed in lockstep with the beat or breathing curve.
-            StatueRimLight(
-                artwork = playback.current?.artwork ?: Artwork.None,
-                motionOff = motionOff,
-                visibilityAlpha = {
-                    if (!seen()) 0f else {
-                        val pulse = ((dotScale.floatValue - 1f) / MaxBeatSwell).coerceIn(0f, 1f)
-                        emerge.value * (0.72f + 0.56f * pulse)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (!isLight) {
+                // The room's darkness drawn in from the left, so the figure stands out of it.
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
+                // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow)
+                // and gently pulsed in lockstep with the beat or breathing curve.
+                StatueRimLight(
+                    artwork = playback.current?.artwork ?: Artwork.None,
+                    motionOff = motionOff,
+                    visibilityAlpha = {
+                        if (!seen()) 0f else {
+                            val pulse = ((dotScale.floatValue - 1f) / MaxBeatSwell).coerceIn(0f, 1f)
+                            emerge.value * (0.72f + 0.56f * pulse)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            val scrim = colors.ground
             Box(
                 Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.30f),
-                        0.36f to Color.Transparent,
-                        0.68f to Color.Black.copy(alpha = 0.44f),
-                        0.85f to Color.Black.copy(alpha = 0.86f),
-                        1f to Color.Black,
-                    ),
+                    if (isLight) {
+                        Brush.verticalGradient(
+                            0f to scrim.copy(alpha = 0.16f),
+                            0.36f to Color.Transparent,
+                            0.70f to scrim.copy(alpha = 0.42f),
+                            0.87f to scrim.copy(alpha = 0.88f),
+                            1f to scrim,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.30f),
+                            0.36f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.44f),
+                            0.85f to Color.Black.copy(alpha = 0.86f),
+                            1f to Color.Black,
+                        )
+                    },
                 ),
             )
         }
@@ -724,20 +777,21 @@ private fun Masthead(
             Txt(
                 "Listen",
                 Type.Monument.copy(fontSize = Type.Monument.fontSize * 1.35f, lineHeight = Type.Monument.lineHeight * 1.35f),
+                color = colors.textPrimary,
                 align = TextAlign.Center,
             )
             Spacer(Modifier.height(10.dp))
             Box(
                 Modifier
                     .size(width = 36.dp, height = 1.dp)
-                    .background(Color.White.copy(alpha = 0.28f)),
+                    .background(colors.textPrimary.copy(alpha = 0.24f)),
             )
             Spacer(Modifier.height(10.dp))
             Txt(
                 "MADE BY SAMARESH.DEV",
                 Type.Label.copy(letterSpacing = 0.22.sp * 10),
+                color = if (isLight) colors.textTertiary else colors.textPrimary.copy(alpha = 0.62f),
                 align = TextAlign.Center,
-                modifier = Modifier.alpha(0.62f),
             )
         }
     }

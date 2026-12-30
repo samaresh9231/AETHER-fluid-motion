@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 
 /**
  * The few marks AETHER uses. The player's and the pages' marks are Phosphor's (its Light weight for
@@ -29,18 +30,20 @@ enum class Glyph { Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Hear
 
 @Composable
 fun Icon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 22.dp, color: Color = Ink.White, weight: Float = 1.4f) {
+    val resolved = LocalAetherColors.current.resolveInk(color)
     // Only the gear cuts a hole in itself, so only it is drawn in a layer of its own.
     Canvas(modifier.size(size).then(if (glyph == Glyph.Gear) Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen } else Modifier)) {
         PhosphorPaths[glyph]?.let { d ->
             val k = this.size.minDimension / 256f
-            scale(k, k, pivot = Offset.Zero) { drawPath(phosphor(glyph, d), color) }
+            scale(k, k, pivot = Offset.Zero) { drawPath(phosphor(glyph, d), resolved) }
             return@Canvas
         }
         val u = this.size.minDimension / 24f
         val stroke = Stroke(width = weight.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         fun p(x: Float, y: Float) = Offset(x * u, y * u)
         fun path(block: Path.() -> Unit) = Path().apply(block)
-        fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(color, p(x1, y1), p(x2, y2), stroke.width, StrokeCap.Round)
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(resolved, p(x1, y1), p(x2, y2), stroke.width, StrokeCap.Round)
+        val color = resolved
         when (glyph) {
             Glyph.Play -> drawPath(path { moveTo(7f * u, 4.5f * u); lineTo(19.5f * u, 12f * u); lineTo(7f * u, 19.5f * u); close() }, color)
             Glyph.Pause -> {

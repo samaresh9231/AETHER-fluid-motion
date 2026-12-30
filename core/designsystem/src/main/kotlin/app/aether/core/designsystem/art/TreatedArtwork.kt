@@ -95,6 +95,7 @@ fun TreatedArtwork(
     develop: (() -> Float)? = null,
     animateGrain: Boolean = false,
     dotScale: (() -> Float)? = null,
+    lightPaper: Boolean = false,
     contentDescription: String? = null,
 ) {
     val url = artwork.url(sizeHintPx)
@@ -117,7 +118,7 @@ fun TreatedArtwork(
     val bitmap = picture.bitmap
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         // No runtime shaders: every treatment falls back to plain monochrome.
-        Box(modifier.background(Ink.Charcoal)) {
+        Box(modifier.background(if (lightPaper) androidx.compose.ui.graphics.Color.Transparent else Ink.Charcoal)) {
             if (bitmap != null) Image(bitmap, contentDescription, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }))
         }
         return
@@ -136,12 +137,13 @@ fun TreatedArtwork(
         develop,
         alive,
         dotScale,
+        lightPaper,
     )
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifier: Modifier, develop: (() -> Float)?, animateGrain: Boolean, dotScale: (() -> Float)?) {
+private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifier: Modifier, develop: (() -> Float)?, animateGrain: Boolean, dotScale: (() -> Float)?, lightPaper: Boolean) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
     // One per treatment for the whole app: compiling one for every new print is what a cover arriving
@@ -164,7 +166,8 @@ private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifie
         }
     }
     val matrix = remember { Matrix() }
-    Canvas(modifier.background(Ink.Black)) {
+    val canvasMod = if (lightPaper) modifier else modifier.background(Ink.Black)
+    Canvas(canvasMod) {
         val img = imageShader ?: return@Canvas
         val bmp = bitmap ?: return@Canvas
         // Crop to fill, centred.
@@ -202,6 +205,7 @@ private fun ShaderArtwork(bitmap: ImageBitmap?, treatment: ArtTreatment, modifie
                 shader.setFloatUniform("dotPx", treatment.dotDp * density)
                 shader.setFloatUniform("angle", treatment.angle)
                 shader.setFloatUniform("dotScale", dotScale?.invoke() ?: 1f)
+                shader.setFloatUniform("lightPaper", if (lightPaper) 1f else 0f)
             }
             is ArtTreatment.Dither -> {
                 shader.setFloatUniform("contrast", treatment.contrast)

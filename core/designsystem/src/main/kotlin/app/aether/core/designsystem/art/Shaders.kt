@@ -85,11 +85,12 @@ internal object Shaders {
         }
     """
 
-    /** A dot screen at an angle, the dots' size the picture's brightness. */
+    /** A dot screen at an angle, the dots' size the picture's brightness (or darkness on light paper). */
     const val HALFTONE = TONE + """
         uniform float dotPx;
         uniform float angle;
         uniform float dotScale;
+        uniform float lightPaper;
 
         half4 main(float2 p) {
             float s = sin(angle);
@@ -99,6 +100,15 @@ internal object Shaders {
             float2 centre = float2(k * cr.x + s * cr.y, -s * cr.x + k * cr.y);
             half4 src = image.eval(centre);
             float l = tone(luma(src.rgb));
+            if (lightPaper > 0.5) {
+                // Masked sculpture on warm-white paper: only foreground (src.a > 0) receives dark ink dots.
+                float darkness = clamp(1.0 - l, 0.0, 1.0);
+                float radius = min(sqrt(darkness) * dotPx * 0.62 * dotScale, dotPx * 0.68);
+                float d = length(r - cr);
+                float dotInk = smoothstep(radius + 0.75, radius - 0.75, d) * src.a;
+                // Output premultiplied dark ink (#141412) with alpha = dotInk so paper (#FAFAF8) & rim glow stay clean.
+                return half4(half3(0.078, 0.078, 0.071) * dotInk, dotInk);
+            }
             // Cap radius at 0.705 * dotPx so bright highlights keep separation (diagonal gap is 1.414 * dotPx).
             float radius = min(sqrt(l) * dotPx * 0.66 * dotScale, dotPx * 0.705);
             float d = length(r - cr);

@@ -12,6 +12,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.model.withoutEmoji
 
 /** Text in AETHER's voice: no Material, colour always chosen. */
@@ -27,10 +28,11 @@ fun Txt(
 ) {
     // A style asking for capitals' forms (`case`) is set in capitals.
     val caps = upper || style.fontFeatureSettings?.contains("case") == true
+    val resolved = LocalAetherColors.current.resolveInk(color)
     BasicText(
         text = text.withoutEmoji().let { if (caps) it.uppercase() else it },
         modifier = modifier,
-        style = style.copy(color = color, textAlign = align ?: style.textAlign),
+        style = style.copy(color = resolved, textAlign = align ?: style.textAlign),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )

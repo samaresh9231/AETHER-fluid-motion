@@ -3,6 +3,8 @@ package app.aether.core.designsystem.theme
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -23,7 +25,7 @@ object Ink {
     /** Tertiary type: timestamps, counts, straplines. */
     val Dim = Color(0xFF5E5E5E)
 
-    /** Faint: placeholders, disabled. */
+    /** Faint: disabled decorative marks only (never readable text or placeholders). */
     val Faint = Color(0xFF3A3A3A)
 
     /** Raised surfaces: a sheet, a skeleton. */
@@ -40,6 +42,93 @@ object Ink {
     /** The one colour AETHER owns: the red of the dial's hand, and nothing else. */
     val Signal = Color(0xFFFF3B30)
 }
+
+/** App appearance choice persisted in Settings. */
+enum class Appearance(val key: String) {
+    Light("light"),
+    Dark("dark"),
+    System("system"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): Appearance = entries.firstOrNull { it.key == key } ?: Dark
+    }
+}
+
+/**
+ * Semantic theme tokens for AETHER. [DarkColors] mirrors [Ink] identically so dark mode is
+ * completely unchanged. [LightColors] provides a solid warm-white gallery palette with WCAG AA
+ * contrast (>= 4.5:1) for all readable text roles.
+ */
+@Immutable
+data class AetherColors(
+    val isLight: Boolean,
+    val ground: Color,
+    val surface: Color,
+    val surfaceMuted: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textTertiary: Color,
+    /** Decorative disabled lines/marks only — never use for placeholders or readable text. */
+    val disabledDecor: Color,
+    val hairline: Color,
+    val edge: Color,
+    val shadow: Color,
+    val glassTint: Color,
+    val signal: Color,
+    /** Ink dot colour for halftone artwork (white on black in dark mode, dark ink on paper in light mode). */
+    val halftoneInk: Color,
+) {
+    /**
+     * Maps legacy dark-mode [Ink] text/icon constants onto semantic light-mode roles when light
+     * theme is active so un-redesigned shared screens remain WCAG AA readable. In dark mode every
+     * colour passes through untouched.
+     */
+    fun resolveInk(requested: Color): Color = if (!isLight) requested else when {
+        requested.red == 1f && requested.green == 1f && requested.blue == 1f -> textPrimary.copy(alpha = requested.alpha)
+        requested.red == Ink.Grey.red && requested.green == Ink.Grey.green && requested.blue == Ink.Grey.blue -> textSecondary.copy(alpha = requested.alpha)
+        requested.red == Ink.Dim.red && requested.green == Ink.Dim.green && requested.blue == Ink.Dim.blue -> textTertiary.copy(alpha = requested.alpha)
+        requested.red == Ink.Faint.red && requested.green == Ink.Faint.green && requested.blue == Ink.Faint.blue -> textTertiary.copy(alpha = requested.alpha)
+        requested.red == Ink.Signal.red && requested.green == Ink.Signal.green && requested.blue == Ink.Signal.blue -> signal.copy(alpha = requested.alpha)
+        else -> requested
+    }
+}
+
+val DarkColors = AetherColors(
+    isLight = false,
+    ground = Ink.Black,
+    surface = Ink.Charcoal,
+    surfaceMuted = Ink.Coal,
+    textPrimary = Ink.White,
+    textSecondary = Ink.Grey,
+    textTertiary = Ink.Dim,
+    disabledDecor = Ink.Faint,
+    hairline = Ink.Hairline,
+    edge = Ink.Edge,
+    shadow = Color(0x66000000),
+    glassTint = Ink.GlassTint,
+    signal = Ink.Signal,
+    halftoneInk = Ink.White,
+)
+
+val LightColors = AetherColors(
+    isLight = true,
+    ground = Color(0xFFFAFAF8),
+    surface = Color(0xFFFFFFFF),
+    surfaceMuted = Color(0xFFF2F1ED),
+    textPrimary = Color(0xFF111111),     // ~18.4:1 on #FAFAF8
+    textSecondary = Color(0xFF575753),   // ~6.8:1 on #FAFAF8
+    textTertiary = Color(0xFF6A6A65),    // ~5.2:1 on #FAFAF8 (used for placeholders & metadata)
+    disabledDecor = Color(0xFFD5D4CE),   // decorative/non-text only
+    hairline = Color(0x14000000),        // 8% black
+    edge = Color(0x24000000),            // 14% black
+    shadow = Color(0x12000000),          // 7% black soft elevation shadow
+    glassTint = Color(0xFFFFFFFF),       // solid white (no transparency/frost in light mode)
+    signal = Color(0xFFD92D20),          // ~5.1:1 on #FAFAF8
+    halftoneInk = Color(0xFF141412),
+)
+
+val LocalAetherColors = staticCompositionLocalOf { DarkColors }
 
 /** Spacing on a 4 dp grid. */
 object Space {

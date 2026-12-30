@@ -70,7 +70,9 @@ import app.aether.core.designsystem.glass.backdrop.highlight.Highlight
 import app.aether.core.designsystem.glass.backdrop.highlight.HighlightElement
 import app.aether.core.designsystem.glass.backdrop.internal.ShapeProvider
 import app.aether.core.designsystem.glass.backdrop.shadow.Shadow
+import androidx.compose.ui.draw.shadow
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import com.kyant.shapes.RoundedRectangularShape
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -123,7 +125,7 @@ private const val SimpleScale = 0.25f
 @Composable
 fun GlassHost(
     modifier: Modifier = Modifier,
-    ground: Color = Ink.Black,
+    ground: Color = LocalAetherColors.current.ground,
     hideContent: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
     overlay: @Composable BoxScope.() -> Unit,
@@ -330,10 +332,24 @@ fun Modifier.liquidGlass(
     export: LayerBackdrop? = null,
     backdrop: Backdrop? = LocalGlassBackdrop.current,
 ): Modifier {
+    val colors = LocalAetherColors.current
     val quality = LocalGlassQuality.current
     val density = LocalDensity.current
     val growPx = with(density) { 6.dp.toPx() }
     val deform = liquidDeform(state, growPx)
+    if (colors.isLight) {
+        val elevation = when (weight) {
+            GlassWeight.Pane -> 10.dp
+            GlassWeight.Control -> 4.dp
+            GlassWeight.Key -> 2.dp
+            GlassWeight.Hairline -> 1.dp
+        }
+        return this
+            .then(if (deform != null) Modifier.graphicsLayer(deform) else Modifier)
+            .shadow(elevation = elevation, shape = shape, clip = false, ambientColor = colors.shadow, spotColor = colors.shadow)
+            .background(colors.surface, shape)
+            .border(1.dp, colors.hairline, shape)
+    }
     val simple = quality == GlassQuality.Simple
     val surface = tint.copy(alpha = if (simple) weight.simpleSurface else weight.surface)
     if (backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
