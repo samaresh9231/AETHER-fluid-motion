@@ -118,11 +118,9 @@ val LocalArrival = staticCompositionLocalOf { Arrival() }
 @Composable
 fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boolean, previewWelcome: Boolean = false) {
     val view = LocalView.current
-    val context = LocalContext.current
-    val debuggable = remember(context) { (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
     val appearanceKey by container.settings.appearance.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
-    val colors = when (if (debuggable) Appearance.fromKey(appearanceKey) else Appearance.Dark) {
+    val colors = when (Appearance.fromKey(appearanceKey)) {
         Appearance.Light -> LightColors
         Appearance.Dark -> DarkColors
         Appearance.System -> if (systemDark) DarkColors else LightColors

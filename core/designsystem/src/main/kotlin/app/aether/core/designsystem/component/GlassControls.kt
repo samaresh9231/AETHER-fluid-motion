@@ -131,17 +131,18 @@ fun SearchField(
             .padding(start = 20.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyph.Search, size = 18.dp, color = Ink.Grey)
+        val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+        Icon(Glyph.Search, size = 18.dp, color = colors.textSecondary)
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Txt("Songs, artists, albums", Type.TitleSmall, color = Ink.Dim, maxLines = 1)
+            if (query.isEmpty()) Txt("Songs, artists, albums", Type.TitleSmall, color = colors.textTertiary, maxLines = 1)
             BasicTextField(
                 value = query,
                 onValueChange = onQuery,
                 singleLine = true,
                 // The grotesk, as every name of a thing is here, without forcing capitals on what's typed.
-                textStyle = Type.TitleSmall.copy(color = Ink.White, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.02.em, fontFeatureSettings = null),
-                cursorBrush = SolidColor(Ink.White),
+                textStyle = Type.TitleSmall.copy(color = colors.textPrimary, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.02.em, fontFeatureSettings = null),
+                cursorBrush = SolidColor(colors.textPrimary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit(query) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onFocusChanged { onFocus(it.isFocused) },
@@ -156,10 +157,15 @@ fun SearchField(
 
 /**
  * A switch, as iOS has them, in black and white: on, a white track with a black knob; off, a dark
- * track with a white one. The knob springs across, and spreads under the finger.
+ * track with a white one (inverted cleanly on light mode). The knob springs across, and spreads under the finger.
  */
 @Composable
 fun PillToggle(on: Boolean, onToggle: () -> Unit, label: String, modifier: Modifier = Modifier) {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    val trackOff = if (colors.isLight) Color(0xFFDCDCD6) else ToggleOff
+    val trackOn = colors.textPrimary
+    val knobOff = if (colors.isLight) Color(0xFFFFFFFF) else Ink.White
+    val knobOn = if (colors.isLight) Color(0xFFFFFFFF) else Ink.Black
     val haptics = LocalHaptics.current
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
@@ -179,9 +185,9 @@ fun PillToggle(on: Boolean, onToggle: () -> Unit, label: String, modifier: Modif
         val tall = size.height - inset * 2
         val wide = tall + 6.dp.toPx() * spread
         val tone = across.coerceIn(0f, 1f)
-        drawRoundRect(lerp(ToggleOff, Ink.White, tone), cornerRadius = CornerRadius(size.height / 2f))
+        drawRoundRect(lerp(trackOff, trackOn, tone), cornerRadius = CornerRadius(size.height / 2f))
         drawRoundRect(
-            lerp(Ink.White, Ink.Black, tone),
+            lerp(knobOff, knobOn, tone),
             topLeft = Offset(inset + (size.width - inset * 2 - wide) * across, inset),
             size = Size(wide, tall),
             cornerRadius = CornerRadius(tall / 2f),

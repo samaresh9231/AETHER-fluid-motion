@@ -144,8 +144,9 @@ fun ArtistHero(page: ArtistPage) {
                 .then(if (wide) Modifier.padding(top = BannerTop).aspectRatio((banner.aspect / BannerZoom).coerceAtLeast(HeroAspect)) else Modifier.fillMaxSize())
                 .placedWhile { !portraitCovers && !filmCovers },
         ) {
+            val heroColors = app.aether.core.designsystem.theme.LocalAetherColors.current
             TreatedArtwork(banner, FilmPrint, Modifier.fillMaxSize(), sizeHintPx = 1440)
-            if (wide) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black, 0.22f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black)))
+            if (wide) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to heroColors.ground, 0.22f to Color.Transparent, 0.6f to Color.Transparent, 1f to heroColors.ground)))
         }
         if (portrait != null) {
             Box(Modifier.fillMaxSize().placedWhile { !filmCovers }.graphicsLayer { alpha = portraitUp.value }) {
@@ -165,7 +166,8 @@ fun ArtistHero(page: ArtistPage) {
                 },
             )
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 0.35f to Color.Transparent, 1f to Color.Black)))
+        val heroColors = app.aether.core.designsystem.theme.LocalAetherColors.current
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to heroColors.ground.copy(alpha = 0.5f), 0.35f to Color.Transparent, 1f to heroColors.ground)))
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.BottomCenter) {
                 // As large as the screen allows, whole words only: "PinkPantheress" shrinks to fit rather
@@ -187,14 +189,14 @@ fun ArtistHero(page: ArtistPage) {
                             .heightIn(max = LogoTallest)
                             .aspectRatio(art?.logoAspect ?: 1f)
                             .graphicsLayer { alpha = logoUp.value },
-                        colorFilter = ColorFilter.tint(Color.White),
+                        colorFilter = ColorFilter.tint(heroColors.textPrimary),
                         contentScale = ContentScale.Fit,
                     )
                 }
             }
             page.monthlyAudience?.let {
                 Spacer(Modifier.height(12.dp))
-                Strapline(it, color = Color.White.copy(alpha = 0.78f))
+                Strapline(it, color = heroColors.textSecondary)
             }
         }
     }

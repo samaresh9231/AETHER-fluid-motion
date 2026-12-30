@@ -208,10 +208,13 @@ fun ClockDial(
                 val inner = r - long - 7.dp.toPx()
                 val wedge = Path()
                 val reach = r + 16.dp.toPx()
+                val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+                val dialInk = colors.textPrimary
+                val dialSignal = colors.signal
                 onDrawBehind {
                     val shown = if (scrub != null) glided else hand.floatValue
-                    drawPath(minor, Ink.White.copy(alpha = 0.18f), style = minorStroke)
-                    drawPath(major, Ink.White.copy(alpha = 0.4f), style = majorStroke)
+                    drawPath(minor, dialInk.copy(alpha = 0.18f), style = minorStroke)
+                    drawPath(major, dialInk.copy(alpha = 0.4f), style = majorStroke)
                     if (shown > 0f) {
                         // The marks the hand has passed, brighter: the same paths, through a wedge to the hand.
                         wedge.reset()
@@ -219,13 +222,13 @@ fun ClockDial(
                         wedge.arcTo(androidx.compose.ui.geometry.Rect(pivot, reach), 180f, 180f * shown + 0.6f, false)
                         wedge.close()
                         clipPath(wedge) {
-                            drawPath(minor, Ink.White.copy(alpha = 0.58f), style = minorStroke)
-                            drawPath(major, Ink.White.copy(alpha = 0.92f), style = majorStroke)
+                            drawPath(minor, dialInk.copy(alpha = 0.58f), style = minorStroke)
+                            drawPath(major, dialInk.copy(alpha = 0.92f), style = majorStroke)
                         }
                     }
                     // A hairline arc just inside the marks, so the dial reads as one instrument.
                     drawArc(
-                        Ink.White.copy(alpha = 0.08f),
+                        dialInk.copy(alpha = 0.08f),
                         startAngle = 180f,
                         sweepAngle = 180f,
                         useCenter = false,
@@ -238,7 +241,7 @@ fun ClockDial(
                         val from = mix.start.coerceIn(0f, 1f)
                         val to = mix.end.coerceIn(from, 1f)
                         if (to - from > 0.002f) drawArc(
-                            Ink.White.copy(alpha = 0.72f * mix.shown.coerceIn(0f, 1f)),
+                            dialInk.copy(alpha = 0.72f * mix.shown.coerceIn(0f, 1f)),
                             startAngle = 180f + 180f * from,
                             sweepAngle = 180f * (to - from),
                             useCenter = false,
@@ -251,15 +254,16 @@ fun ClockDial(
                     val a = PI.toFloat() * (1f - shown)
                     val dir = Offset(cos(a), -sin(a))
                     val foot = pivot + dir * (r * 0.74f)
-                    drawLine(Ink.Signal, foot, pivot + dir * (r + 7.dp.toPx()), strokeWidth = if (scrub != null) 2.4.dp.toPx() else 1.8.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Ink.Signal, radius = 2.6.dp.toPx(), center = foot)
+                    drawLine(dialSignal, foot, pivot + dir * (r + 7.dp.toPx()), strokeWidth = if (scrub != null) 2.4.dp.toPx() else 1.8.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(dialSignal, radius = 2.6.dp.toPx(), center = foot)
                 }
             },
         )
         // The time gone, large in the serif, and what's left beneath it, at the dial's heart.
+        val dialColors = app.aether.core.designsystem.theme.LocalAetherColors.current
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = Foot + 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Txt(clock(shownMs), Type.Title.copy(fontSize = 22.sp, lineHeight = 26.sp), color = if (scrub != null) Ink.White else Ink.White.copy(alpha = 0.92f))
-            Txt(if (durationMs > 0) "−" + clock((durationMs - shownMs).coerceAtLeast(0)) else "", Type.Meta, color = Ink.Grey)
+            Txt(clock(shownMs), Type.Title.copy(fontSize = 22.sp, lineHeight = 26.sp), color = if (scrub != null) dialColors.textPrimary else dialColors.textPrimary.copy(alpha = 0.92f))
+            Txt(if (durationMs > 0) "−" + clock((durationMs - shownMs).coerceAtLeast(0)) else "", Type.Meta, color = dialColors.textSecondary)
         }
     }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The widget's ground: black, with the system's widget corners. -->
+<!-- The widget's ground (day): solid warm white with a subtle hairline edge. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#FF000000" />
+    <solid android:color="#FFFAFAF8" />
+    <stroke android:width="1dp" android:color="#14000000" />
     <corners android:radius="@dimen/widget_radius" />
 </shape>

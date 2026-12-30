@@ -76,6 +76,8 @@ data class AetherColors(
     val shadow: Color,
     val glassTint: Color,
     val signal: Color,
+    /** Original metallic gold for bold headings and important display letters. */
+    val gold: Color,
     /** Ink dot colour for halftone artwork (white on black in dark mode, dark ink on paper in light mode). */
     val halftoneInk: Color,
 ) {
@@ -108,6 +110,7 @@ val DarkColors = AetherColors(
     shadow = Color(0x66000000),
     glassTint = Ink.GlassTint,
     signal = Ink.Signal,
+    gold = Color(0xFFD4AF37),          // classic metallic gold (~9.9:1 on #000000)
     halftoneInk = Ink.White,
 )
 
@@ -125,6 +128,7 @@ val LightColors = AetherColors(
     shadow = Color(0x12000000),          // 7% black soft elevation shadow
     glassTint = Color(0xFFFFFFFF),       // solid white (no transparency/frost in light mode)
     signal = Color(0xFFD92D20),          // ~5.1:1 on #FAFAF8
+    gold = Color(0xFF8C6B1F),            // burnished antique gold (~5.0:1 on #FAFAF8, WCAG AA)
     halftoneInk = Color(0xFF141412),
 )
 

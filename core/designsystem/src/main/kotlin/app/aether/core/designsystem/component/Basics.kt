@@ -28,7 +28,12 @@ fun Txt(
 ) {
     // A style asking for capitals' forms (`case`) is set in capitals.
     val caps = upper || style.fontFeatureSettings?.contains("case") == true
-    val resolved = LocalAetherColors.current.resolveInk(color)
+    val colors = LocalAetherColors.current
+    val isImportant = color == Ink.White && (
+        (style.fontWeight != null && style.fontWeight!! >= androidx.compose.ui.text.font.FontWeight.SemiBold) ||
+            (style.fontSize.isSp && style.fontSize.value >= 28f)
+        )
+    val resolved = if (isImportant) colors.gold else colors.resolveInk(color)
     BasicText(
         text = text.withoutEmoji().let { if (caps) it.uppercase() else it },
         modifier = modifier,

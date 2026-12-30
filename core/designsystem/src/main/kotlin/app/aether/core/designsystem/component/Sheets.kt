@@ -343,13 +343,14 @@ fun DragSheet(state: DragState, height: Dp = 620.dp, onClosed: () -> Unit = {}, 
         val corner = with(density) { 40.dp.toPx() }
         // The room dims above the sheet only (and a little under its rounded corners): dimming what the
         // sheet covers was a screen's worth of paint on every frame it moved.
+        val scrimAlpha = if (app.aether.core.designsystem.theme.LocalAetherColors.current.isLight) 0.28f else 0.6f
         Box(
             Modifier.fillMaxSize()
                 .drawBehind {
                     val p = state.value.coerceIn(0f, 1f)
                     if (p > 0.001f) {
                         val top = size.height - p * travelPx + corner
-                        drawRect(Color.Black.copy(alpha = 0.6f * p), size = androidx.compose.ui.geometry.Size(size.width, top.coerceIn(0f, size.height)))
+                        drawRect(Color.Black.copy(alpha = scrimAlpha * p), size = androidx.compose.ui.geometry.Size(size.width, top.coerceIn(0f, size.height)))
                     }
                 }
                 .pointerInput(state) { detectTapGestures { state.hide() } },

@@ -47,7 +47,7 @@ fun Colophon(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
             )
             // Only the sky fades into the page above; the lights run to the very foot.
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black, 0.32f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to app.aether.core.designsystem.theme.LocalAetherColors.current.ground, 0.32f to Color.Transparent)))
         }
     }
 }

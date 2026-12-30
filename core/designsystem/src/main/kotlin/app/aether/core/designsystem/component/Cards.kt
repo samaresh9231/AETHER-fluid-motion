@@ -199,18 +199,20 @@ fun ArtistCard(artist: Artist, onClick: () -> Unit, modifier: Modifier = Modifie
  */
 @Composable
 fun LinkTile(title: String, picture: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    val fade = if (colors.isLight) TileFadeLight else TileFade
     Box(
         modifier
             .aspectRatio(1.16f)
             .clip(Corners.Medium)
-            .background(Ink.Coal)
+            .background(colors.surface)
             .quietClick(onClick),
     ) {
         if (picture != null) {
-            // The picture stands at the right; on the left it's gone to black, where the name is.
+            // The picture stands at the right; on the left it fades into the ground, where the name is.
             Picture(picture, TilePicturePx, Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.8f))
         }
-        Box(Modifier.fillMaxSize().background(TileFade))
+        Box(Modifier.fillMaxSize().background(fade))
         Txt(title, Type.TitleSmall, maxLines = 3, modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(0.72f).padding(start = 12.dp, bottom = 12.dp))
     }
 }
@@ -224,6 +226,15 @@ private val TileFade = Brush.horizontalGradient(
     0.34f to Color.Black.copy(alpha = 0.86f),
     0.48f to Color.Black.copy(alpha = 0.6f),
     0.66f to Color.Black.copy(alpha = 0.26f),
+    0.9f to Color.Transparent,
+)
+
+private val TileFadeLight = Brush.horizontalGradient(
+    0f to Color(0xFFFFFFFF),
+    0.22f to Color(0xFFFFFFFF),
+    0.34f to Color(0xFFFFFFFF).copy(alpha = 0.88f),
+    0.48f to Color(0xFFFFFFFF).copy(alpha = 0.62f),
+    0.66f to Color(0xFFFFFFFF).copy(alpha = 0.24f),
     0.9f to Color.Transparent,
 )
 
@@ -271,10 +282,12 @@ fun Loading(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { GridDots() }
 }
 
-/** The room's darkness rising from below, so text over a picture always reads. */
-fun Modifier.fadeToBlack(from: Float = 0.45f): Modifier = this.background(
-    Brush.verticalGradient(from to Color.Transparent, 1f to Color.Black),
-)
+/** The room's ground rising from below, so text over a picture always reads. */
+@Composable
+fun Modifier.fadeToBlack(from: Float = 0.45f): Modifier {
+    val g = app.aether.core.designsystem.theme.LocalAetherColors.current.ground
+    return this.background(Brush.verticalGradient(from to Color.Transparent, 1f to g))
+}
 
 @Composable
-fun FillBlack(modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().background(Ink.Black))
+fun FillBlack(modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().background(app.aether.core.designsystem.theme.LocalAetherColors.current.ground))

@@ -211,7 +211,7 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             ),
     ) {
         // Tightly contained, audio-reactive volumetric smoke rising inside the glass pill
-        if (!face) {
+        if (!face && !app.aether.core.designsystem.theme.LocalAetherColors.current.isLight) {
             MiniPlayerSmokeLayer(
                 position = position,
                 durationMs = duration,

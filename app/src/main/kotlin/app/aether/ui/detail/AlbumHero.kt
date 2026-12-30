@@ -118,6 +118,7 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
             val names = album.artists.joinToString(", ") { it.name }
             if (names.isNotEmpty()) {
                 // The same height with or without lettering, so nothing above it moves when it arrives.
+                val heroColors = app.aether.core.designsystem.theme.LocalAetherColors.current
                 Box(
                     Modifier.height(LetteringSlot).then(if (onArtist != null) Modifier.quietClick(onArtist) else Modifier),
                     contentAlignment = Alignment.Center,
@@ -125,7 +126,7 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
                     Txt(
                         names,
                         Type.Body,
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = heroColors.textPrimary.copy(alpha = 0.82f),
                         align = TextAlign.Center,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 28.dp).graphicsLayer { alpha = 1f - logoUp.value },
@@ -139,7 +140,7 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
                                 .heightIn(max = LetteringTallest)
                                 .aspectRatio(art?.logoAspect ?: 1f)
                                 .graphicsLayer { alpha = logoUp.value },
-                            colorFilter = ColorFilter.tint(Color.White),
+                            colorFilter = ColorFilter.tint(heroColors.textPrimary),
                             contentScale = ContentScale.Fit,
                         )
                     }
@@ -148,7 +149,7 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
             val details = listOfNotNull(album.subtitle, page.details).joinToString("   ")
             if (details.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Strapline(details, Modifier.padding(horizontal = 20.dp), color = Color.White.copy(alpha = 0.78f))
+                Strapline(details, Modifier.padding(horizontal = 20.dp), color = app.aether.core.designsystem.theme.LocalAetherColors.current.textSecondary)
             }
         }
     }
@@ -161,7 +162,7 @@ private const val CoverPx = 1440
 private val LetteringSlot = 46.dp
 private val LetteringTallest = 40.dp
 
-/** Dark enough at the top for the back key, and falling away to the page's black under the words. */
+/** Dark enough at the top for the back key, and falling away to the page's ground under the words. */
 private val CoverFade = Brush.verticalGradient(
     0f to Color.Black.copy(alpha = 0.4f),
     0.22f to Color.Transparent,
@@ -169,4 +170,13 @@ private val CoverFade = Brush.verticalGradient(
     0.64f to Color.Black.copy(alpha = 0.55f),
     0.82f to Color.Black.copy(alpha = 0.86f),
     1f to Color.Black,
+)
+
+private val CoverFadeLight = Brush.verticalGradient(
+    0f to Color(0xFFFAFAF8).copy(alpha = 0.42f),
+    0.22f to Color.Transparent,
+    0.44f to Color.Transparent,
+    0.64f to Color(0xFFFAFAF8).copy(alpha = 0.55f),
+    0.82f to Color(0xFFFAFAF8).copy(alpha = 0.88f),
+    1f to Color(0xFFFAFAF8),
 )

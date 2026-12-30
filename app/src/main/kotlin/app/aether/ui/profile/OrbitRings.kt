@@ -187,7 +187,7 @@ private fun Ring(ring: Orbit, on: Boolean, stagger: Int, angle: () -> Float, onH
                     }
                 },
                 contentAlignment = Alignment.Center,
-            ) { Figure(ring.value, started, Ink.Black) }
+            ) { Figure(ring.value, started, app.aether.core.designsystem.theme.LocalAetherColors.current.ground) }
         }
         Spacer(Modifier.height(10.dp))
         Txt(ring.label, Type.TitleSmall, align = TextAlign.Center, maxLines = 1)

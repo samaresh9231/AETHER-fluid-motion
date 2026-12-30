@@ -75,16 +75,23 @@ import kotlin.math.roundToInt
  * The lit drop the tab bar marks its room with, drawn inside [shape] at [amount] (0 to 1): a brighter
  * frost and a brighter rim. [amount] is read while drawing, so it can ride a spring for nothing.
  */
-fun Modifier.litDrop(shape: Shape, amount: () -> Float): Modifier = this.drawWithCache {
-    val outline = shape.createOutline(size, layoutDirection, this)
-    val path = Path().apply { addOutline(outline) }
-    val fill = Brush.verticalGradient(listOf(Ink.White.copy(alpha = 0.20f), Ink.White.copy(alpha = 0.11f)))
-    onDrawBehind {
-        val a = amount().coerceIn(0f, 1f)
-        if (a > 0.004f) {
-            drawOutline(outline, fill, alpha = a)
-            // Its edge is the dragged selector's: a lens's rim, light gathered inside it.
-            drawLensRim(path, a * 1.1f)
+@Composable
+fun Modifier.litDrop(shape: Shape, amount: () -> Float): Modifier {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    return this.drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = Path().apply { addOutline(outline) }
+        val fill = if (colors.isLight) {
+            Brush.verticalGradient(listOf(colors.surfaceMuted, colors.surfaceMuted))
+        } else {
+            Brush.verticalGradient(listOf(Ink.White.copy(alpha = 0.20f), Ink.White.copy(alpha = 0.11f)))
+        }
+        onDrawBehind {
+            val a = amount().coerceIn(0f, 1f)
+            if (a > 0.004f) {
+                drawOutline(outline, fill, alpha = a)
+                if (!colors.isLight) drawLensRim(path, a * 1.1f)
+            }
         }
     }
 }
@@ -101,10 +108,11 @@ fun GlassPill(
     @Suppress("UNUSED_PARAMETER") live: Boolean = false,
     small: Boolean = false,
 ) {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
     val liquid = rememberLiquidState()
     val haptics = LocalHaptics.current
     val reduce = LocalReduceMotion.current
-    val tint by animateColorAsState(if (lit || onClick == null) Ink.White else Ink.White.copy(alpha = 0.78f), Motion.fluid(0.4f, 1f), label = "pill")
+    val tint by animateColorAsState(if (lit || onClick == null) colors.textPrimary else colors.textPrimary.copy(alpha = 0.78f), Motion.fluid(0.4f, 1f), label = "pill")
     val glow by animateFloatAsState(if (lit) 1f else 0f, Motion.snappy(), label = "lit")
     Row(
         modifier
@@ -199,7 +207,8 @@ fun GlassSegments(options: List<String>, selected: Int, onSelect: (Int) -> Unit,
         Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, label ->
                 val on = i == selected
-                val ink by animateColorAsState(if (on) Ink.White else Ink.Grey, Motion.fluid(0.4f, 1f), label = "segment")
+                val segColors = app.aether.core.designsystem.theme.LocalAetherColors.current
+                val ink by animateColorAsState(if (on) segColors.textPrimary else segColors.textSecondary, Motion.fluid(0.4f, 1f), label = "segment")
                 Box(
                     Modifier
                         .height(36.dp)
@@ -233,7 +242,7 @@ fun GlassPanel(modifier: Modifier = Modifier, frost: Artwork? = null, content: @
 
 @Composable
 fun PanelDivider() {
-    Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(Ink.Hairline))
+    Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(app.aether.core.designsystem.theme.LocalAetherColors.current.hairline))
 }
 
 /**

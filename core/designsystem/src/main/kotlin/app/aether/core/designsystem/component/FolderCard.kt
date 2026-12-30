@@ -212,6 +212,7 @@ fun FolderCard(
                     cameraDistance = 12f * density
                 },
         ) {
+            val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
             // The back panel: its outline alone, painted once and kept. With the songs in the same
             // drawing, every frame they rose in flight painted that large curved outline again, worked
             // out by the processor and sent to the GPU each time.
@@ -238,7 +239,7 @@ fun FolderCard(
                         translate(left, top) {
                             rotate(angle, pivot = Offset(fw / 2f, fh / 2f)) {
                                 val card = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, fw, fh, CornerRadius(5.dp.toPx() * pt))) }
-                                drawPath(card, Ink.Coal)
+                                drawPath(card, colors.surfaceMuted)
                                 filePaints[i]?.draw(this, card, Rect0(Size(fw, fh)), fileShown[i]())
                             }
                         }
@@ -264,18 +265,26 @@ fun FolderCard(
                     Modifier.matchParentSize().drawWithCache {
                         val w = size.width.roundToInt()
                         val h = size.height.roundToInt()
-                        val glass = FolderPanels.frontGlass(w, h, this)
-                        // The rim (half a point of light inside the panel's edge) and the light along its top.
-                        val light = FolderPanels.frontLight(w, h, this)
                         val frontPath = outlinePath(FolderFrontShape, size, layoutDirection, this)
-                        // The frost overscans the panel by a third, so its soft edges never show.
-                        val over = Rect0(size).inflate(0.35f)
-                        onDrawBehind {
-                            drawImage(glass)
-                            val painted = frost?.takeIf { it.width == w && it.height == h }
-                            if (painted != null) drawImage(painted, alpha = softShown().coerceIn(0f, 1f))
-                            else softPaint?.draw(this, frontPath, over, softShown() * FrostStrength, Mono)
-                            drawImage(light)
+                        if (colors.isLight) {
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                            onDrawBehind {
+                                drawPath(frontPath, colors.surface)
+                                drawPath(frontPath, colors.edge, style = stroke)
+                            }
+                        } else {
+                            val glass = FolderPanels.frontGlass(w, h, this)
+                            // The rim (half a point of light inside the panel's edge) and the light along its top.
+                            val light = FolderPanels.frontLight(w, h, this)
+                            // The frost overscans the panel by a third, so its soft edges never show.
+                            val over = Rect0(size).inflate(0.35f)
+                            onDrawBehind {
+                                drawImage(glass)
+                                val painted = frost?.takeIf { it.width == w && it.height == h }
+                                if (painted != null) drawImage(painted, alpha = softShown().coerceIn(0f, 1f))
+                                else softPaint?.draw(this, frontPath, over, softShown() * FrostStrength, Mono)
+                                drawImage(light)
+                            }
                         }
                     },
                 )
@@ -332,7 +341,7 @@ private fun wordsArrive(t: Float): Float = ((t - 0.2f) / 0.45f).coerceIn(0f, 1f)
 @Composable
 private fun FolderWords(title: String, detail: String?, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.End) {
-        Txt(title, Type.TitleSmall, maxLines = 2, align = TextAlign.End)
+        Txt(title, Type.TitleSmall, color = Color.White, maxLines = 2, align = TextAlign.End)
         if (detail != null) Txt(detail, Type.Label, color = Color.White.copy(alpha = 0.72f), maxLines = 1, upper = true)
     }
 }

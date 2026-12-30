@@ -162,16 +162,17 @@ fun BoxScope.PageCornerMenu(corner: PageCorner, shown: Boolean) {
 fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     // Back keeps everything, as a touch outside does; it never takes the page with it.
     androidx.activity.compose.BackHandler(onBack = onDismiss)
+    val menuColors = app.aether.core.designsystem.theme.LocalAetherColors.current
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)).pointerInput(Unit) { detectTapGestures { onDismiss() } },
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (menuColors.isLight) 0.28f else 0.72f)).pointerInput(Unit) { detectTapGestures { onDismiss() } },
         contentAlignment = Alignment.Center,
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                // Black under the glass: the question is read, not the page through it.
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
+                // Ground under the card: the question is read, not the page through it.
+                .background(if (menuColors.isLight) menuColors.surface else Color.Black.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
                 .liquidGlass(RoundedCornerShape(28.dp), GlassWeight.Pane)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(28.dp),

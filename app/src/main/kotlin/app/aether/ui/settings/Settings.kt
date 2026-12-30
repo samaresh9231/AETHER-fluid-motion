@@ -288,17 +288,14 @@ fun SettingsScreen() {
                     selected = if (simpleGlass) 0 else 1,
                     onSelect = { settings.setSimpleGlass(it == 0) },
                 )
-                val debuggable = remember(context) { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
-                if (debuggable) {
-                    val modes = listOf("light", "dark", "system")
-                    Choice(
-                        title = "Appearance",
-                        detail = "Light uses solid warm-white paper, crisp dark ink, and hairline borders with no frosted glass. Dark is the classic black room. Light and System are preview-only in debug builds until all screens are finished.",
-                        options = listOf("Light", "Dark", "System"),
-                        selected = modes.indexOf(appearance).coerceAtLeast(1),
-                        onSelect = { settings.setAppearance(modes[it]) },
-                    )
-                }
+                val modes = listOf("light", "dark", "system")
+                Choice(
+                    title = "Appearance",
+                    detail = "Light uses solid warm-white paper, pure white cards, crisp dark ink, and hairline borders with no frosted glass. Dark is the classic black room. System follows your phone.",
+                    options = listOf("Light", "Dark", "System"),
+                    selected = modes.indexOf(appearance).coerceAtLeast(1),
+                    onSelect = { settings.setAppearance(modes[it]) },
+                )
             }
         }
         item {

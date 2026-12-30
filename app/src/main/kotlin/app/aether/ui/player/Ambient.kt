@@ -176,6 +176,14 @@ private val ambientCache = object : LinkedHashMap<String, List<Color>>(0, 0.75f,
  */
 @Composable
 fun AmbientLight(artwork: Artwork, fade: FilmFade, frame: Dp, running: Boolean, modifier: Modifier = Modifier, upcoming: Artwork? = null, rests: () -> Boolean = { false }) {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    if (colors.isLight) {
+        Box(modifier.background(colors.ground)) {
+            SoftArt(artwork, Modifier.fillMaxSize().graphicsLayer { alpha = 0.22f }, px = 32)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to colors.ground.copy(alpha = 0.18f), 0.5f to colors.ground.copy(alpha = 0.62f), 1f to colors.ground)))
+        }
+        return
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         // Before Android 13 there's no shader to draw it with: the cover's soft glow, as it was.
         Box(modifier) {

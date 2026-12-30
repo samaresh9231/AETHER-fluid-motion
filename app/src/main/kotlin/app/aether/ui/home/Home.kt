@@ -777,14 +777,14 @@ private fun Masthead(
             Txt(
                 "Listen",
                 Type.Monument.copy(fontSize = Type.Monument.fontSize * 1.35f, lineHeight = Type.Monument.lineHeight * 1.35f),
-                color = colors.textPrimary,
+                color = colors.gold,
                 align = TextAlign.Center,
             )
             Spacer(Modifier.height(10.dp))
             Box(
                 Modifier
                     .size(width = 36.dp, height = 1.dp)
-                    .background(colors.textPrimary.copy(alpha = 0.24f)),
+                    .background(colors.gold.copy(alpha = 0.55f)),
             )
             Spacer(Modifier.height(10.dp))
             Txt(

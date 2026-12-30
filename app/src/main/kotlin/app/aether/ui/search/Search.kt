@@ -378,7 +378,8 @@ private fun DriftingCovers(covers: List<Artwork>, away: () -> Float, modifier: M
         }
         // The covers are dimmed here too, by the same black, and not by a layer of their own at 55%: a
         // whole carousel's worth less to draw on every step of its drift, for the same picture.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black, 0.3f to Color.Black.copy(alpha = 0.34f), 0.72f to Color.Black.copy(alpha = 0.42f), 1f to Color.Black)))
+        val g = app.aether.core.designsystem.theme.LocalAetherColors.current.ground
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to g, 0.3f to g.copy(alpha = if (g == Color.Black) 0.34f else 0.56f), 0.72f to g.copy(alpha = if (g == Color.Black) 0.42f else 0.62f), 1f to g)))
     }
 }
 

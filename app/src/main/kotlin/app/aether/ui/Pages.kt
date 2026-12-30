@@ -354,13 +354,13 @@ private fun Page(
             .onPlaced { page.frame = it }
             .then(if (page.phase == PagePhase.Leaving) Modifier.handsOver(page, { nav.beneath(page)?.list }, keep, fling) else Modifier)
             .then(if (over.isEmpty() && page.phase != PagePhase.Kept) Modifier else Modifier.clearAndSetSemantics { })
-            .background(Ink.Black),
+            .background(app.aether.core.designsystem.theme.LocalAetherColors.current.ground),
     ) {
         CompositionLocalProvider(LocalPage provides page, LocalRoomsHidden provides hidden, LocalPageSettled provides settled) {
             holder.SaveableStateProvider(page.id) { Screen(page.route) }
         }
     }
-    // Dimmed as it's covered, by a sheet of black over it, not by fading all of it: one rectangle,
+    // Dimmed as it's covered, by a sheet of ground over it, not by fading all of it: one rectangle,
     // with no copy of the page to fade.
     if (over.isNotEmpty() && !reduce) Spacer(
         Modifier
@@ -372,7 +372,7 @@ private fun Page(
                 alpha = CoveredDim * covered
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            .background(Color.Black),
+            .background(app.aether.core.designsystem.theme.LocalAetherColors.current.ground),
     )
 }
 
