@@ -182,6 +182,9 @@ fun ClockDial(
                 }
             },
     ) {
+        val dialColors = app.aether.core.designsystem.theme.LocalAetherColors.current
+        val dialInk = dialColors.textPrimary
+        val dialSignal = dialColors.signal
         Spacer(
             // A picture of itself, drawn again only when its hand moves (twelve times a second at
             // most): under something that moves every frame (Automix's dots), its sixty marks aren't
@@ -208,9 +211,6 @@ fun ClockDial(
                 val inner = r - long - 7.dp.toPx()
                 val wedge = Path()
                 val reach = r + 16.dp.toPx()
-                val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
-                val dialInk = colors.textPrimary
-                val dialSignal = colors.signal
                 onDrawBehind {
                     val shown = if (scrub != null) glided else hand.floatValue
                     drawPath(minor, dialInk.copy(alpha = 0.18f), style = minorStroke)
@@ -260,7 +260,6 @@ fun ClockDial(
             },
         )
         // The time gone, large in the serif, and what's left beneath it, at the dial's heart.
-        val dialColors = app.aether.core.designsystem.theme.LocalAetherColors.current
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = Foot + 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Txt(clock(shownMs), Type.Title.copy(fontSize = 22.sp, lineHeight = 26.sp), color = if (scrub != null) dialColors.textPrimary else dialColors.textPrimary.copy(alpha = 0.92f))
             Txt(if (durationMs > 0) "−" + clock((durationMs - shownMs).coerceAtLeast(0)) else "", Type.Meta, color = dialColors.textSecondary)
