@@ -99,8 +99,8 @@ internal object Shaders {
             float2 centre = float2(k * cr.x + s * cr.y, -s * cr.x + k * cr.y);
             half4 src = image.eval(centre);
             float l = tone(luma(src.rgb));
-            // Cap radius at 0.69 * dotPx so bright highlights keep crisp dark separation (diagonal gap is 1.414 * dotPx).
-            float radius = min(sqrt(l) * dotPx * 0.66 * dotScale, dotPx * 0.69);
+            // Cap radius at 0.705 * dotPx so bright highlights keep separation (diagonal gap is 1.414 * dotPx).
+            float radius = min(sqrt(l) * dotPx * 0.66 * dotScale, dotPx * 0.705);
             float d = length(r - cr);
             float ink = smoothstep(radius + 0.75, radius - 0.75, d);
             ink = clamp(ink + grainAt(p) * grain * 0.1, 0.0, 1.0);

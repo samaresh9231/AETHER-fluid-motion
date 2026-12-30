@@ -189,7 +189,7 @@ private suspend fun dotsBetween(context: Context, from: Int, to: Int, box: IntSi
 private val StatuePrint = ArtTreatment.Halftone(dotDp = 2.3f, angle = 0.6f, contrast = 1.45f)
 
 /** Tunable strength (0..1) of the cover-coloured rim light behind the halftone statue. */
-private const val RimLightStrength = 0.34f
+private const val RimLightStrength = 0.68f
 
 /** Duration of the smooth rim light crossfade between songs, in milliseconds. */
 private const val RimLightFadeMs = 1_100
@@ -198,13 +198,13 @@ private const val RimLightFadeMs = 1_100
 private const val RimPalettePx = 128
 
 /**
- * Maximum dot radius swell fraction on a beat (0.04 = +4%). Kept below 0.055 so bright highlights
- * (base radius 0.66 * dotPx, diagonal neighbour distance 1.414 * dotPx) keep crisp dark separation.
+ * Maximum dot radius swell fraction on a beat (0.10 = +10%). Clamped at 0.705 * dotPx in the
+ * halftone shader so bright highlights keep separation while staying clearly visible on screen.
  */
-private const val MaxBeatSwell = 0.04f
+private const val MaxBeatSwell = 0.10f
 
 /** Maximum dot radius swell fraction during the slow breathing fallback (no beat data / low confidence). */
-private const val MaxBreathSwell = 0.025f
+private const val MaxBreathSwell = 0.06f
 
 /** Full breathing cycle length, in seconds. */
 private const val BreathPeriodSec = 4.2f
@@ -322,11 +322,12 @@ private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modi
         modifier
             .graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
             .drawWithCache {
-                val center = Offset(size.width * 0.5f, size.height * 0.36f)
-                val radius = maxOf(size.width, size.height) * 0.62f
+                val center = Offset(size.width * 0.5f, size.height * 0.34f)
+                val radius = maxOf(size.width, size.height) * 0.78f
                 val brush = Brush.radialGradient(
-                    0f to color.copy(alpha = 0.72f),
-                    0.46f to color.copy(alpha = 0.30f),
+                    0f to color.copy(alpha = 0.88f),
+                    0.38f to color.copy(alpha = 0.62f),
+                    0.68f to color.copy(alpha = 0.28f),
                     1f to Color.Transparent,
                     center = center,
                     radius = radius,
@@ -678,22 +679,28 @@ private fun Masthead(
                     dotScale = { dotScale.floatValue },
                 )
             }
-            // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow).
+            // The room's darkness drawn in from the left, so the figure stands out of it.
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
+            // Cover-coloured rim light behind the white dots (Screen-blended so black stays open to the glow)
+            // and gently pulsed in lockstep with the beat or breathing curve.
             StatueRimLight(
                 artwork = playback.current?.artwork ?: Artwork.None,
                 motionOff = motionOff,
-                visibilityAlpha = { if (seen()) emerge.value else 0f },
+                visibilityAlpha = {
+                    if (!seen()) 0f else {
+                        val pulse = ((dotScale.floatValue - 1f) / MaxBeatSwell).coerceIn(0f, 1f)
+                        emerge.value * (0.72f + 0.56f * pulse)
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
-            // The room's darkness drawn in from the left and from below, so the figure stands out of it.
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.38f),
+                        0f to Color.Black.copy(alpha = 0.30f),
                         0.36f to Color.Transparent,
-                        0.66f to Color.Black.copy(alpha = 0.48f),
-                        0.84f to Color.Black.copy(alpha = 0.86f),
+                        0.68f to Color.Black.copy(alpha = 0.44f),
+                        0.85f to Color.Black.copy(alpha = 0.86f),
                         1f to Color.Black,
                     ),
                 ),
