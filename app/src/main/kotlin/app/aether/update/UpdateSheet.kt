@@ -34,6 +34,7 @@ import app.aether.core.designsystem.component.LightCross
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Motion
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
@@ -180,14 +181,18 @@ private fun Actions(actions: List<Action>) {
 @Composable
 private fun Filling(progress: Float) {
     val shown by animateFloatAsState(progress, Motion.fluid(0.5f, 1f, 0.001f), label = "filling")
+    val colors = LocalAetherColors.current
+    val trackColor = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.14f)
+    val haloColor = if (colors.isLight) colors.gold.copy(alpha = 0.20f) else Ink.White.copy(alpha = 0.12f)
+    val fillColor = if (colors.isLight) colors.gold else Ink.White
     Canvas(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 22.dp).height(8.dp)) {
         val y = size.height / 2f
-        drawLine(Ink.White.copy(alpha = 0.14f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(trackColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
         val x = size.width * shown.coerceIn(0f, 1f)
         if (x > 0.5f) {
-            drawLine(Ink.White.copy(alpha = 0.12f), Offset(0f, y), Offset(x, y), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(Ink.White, Offset(0f, y), Offset(x, y), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(Ink.White, radius = 2.5.dp.toPx(), center = Offset(x, y))
+            drawLine(haloColor, Offset(0f, y), Offset(x, y), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(fillColor, Offset(0f, y), Offset(x, y), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(fillColor, radius = 2.5.dp.toPx(), center = Offset(x, y))
         }
     }
 }

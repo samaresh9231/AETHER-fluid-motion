@@ -173,6 +173,7 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
         0f
     }
 
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
     Box(
         modifier
             .fillMaxWidth()
@@ -180,29 +181,31 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             .then(
                 if (face) Modifier else Modifier
                     // Placed BEFORE liquidGlass so the song-change smoke escapes freely outside the pill
-                    .drawWithContent {
-                        val p = burstProgress.value
-                        val bursting = !reduceMotion && p < 0.998f
-                        if (bursting) {
-                            drawSongChangeSmokeBurst(
-                                progress = p,
-                                seed = burstSeed,
-                                palette = smokePalette,
-                                shader = burstShader,
-                                foregroundPass = false,
-                            )
-                        }
-                        drawContent()
-                        if (bursting && p < 0.85f) {
-                            drawSongChangeSmokeBurst(
-                                progress = p,
-                                seed = burstSeed,
-                                palette = smokePalette,
-                                shader = burstShader,
-                                foregroundPass = true,
-                            )
-                        }
-                    }
+                    .then(
+                        if (colors.isLight) Modifier else Modifier.drawWithContent {
+                            val p = burstProgress.value
+                            val bursting = !reduceMotion && p < 0.998f
+                            if (bursting) {
+                                drawSongChangeSmokeBurst(
+                                    progress = p,
+                                    seed = burstSeed,
+                                    palette = smokePalette,
+                                    shader = burstShader,
+                                    foregroundPass = false,
+                                )
+                            }
+                            drawContent()
+                            if (bursting && p < 0.85f) {
+                                drawSongChangeSmokeBurst(
+                                    progress = p,
+                                    seed = burstSeed,
+                                    palette = smokePalette,
+                                    shader = burstShader,
+                                    foregroundPass = true,
+                                )
+                            }
+                        },
+                    )
                     .anchor(actions.anchors, PillKey)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artistLine}. Open" }
                     .liquidGlass(Corners.Pill, GlassWeight.Control, liquid)
@@ -325,7 +328,7 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             val endX = size.width * fraction
 
             drawLine(
-                color = Ink.White.copy(alpha = 0.12f),
+                color = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.12f),
                 start = Offset(0f, y),
                 end = Offset(size.width, y),
                 strokeWidth = 1.dp.toPx(),
@@ -333,46 +336,60 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
             )
 
             if (endX > 0.5f) {
-                if (!face) {
+                if (colors.isLight) {
                     drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                smokePalette.secondary.copy(alpha = 0.35f),
-                                smokePalette.primary.copy(alpha = 0.58f),
-                                smokePalette.highlight.copy(alpha = 0.78f),
-                            ),
-                            startX = 0f,
-                            endX = endX.coerceAtLeast(1f),
-                        ),
+                        color = colors.gold,
                         start = Offset(0f, y),
                         end = Offset(endX, y),
-                        strokeWidth = 3.dp.toPx(),
+                        strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
-                }
-                drawLine(
-                    brush = if (face) {
-                        Brush.horizontalGradient(listOf(Ink.White.copy(alpha = 0.8f), Ink.White.copy(alpha = 0.8f)))
-                    } else {
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                smokePalette.primary.copy(alpha = 0.88f),
-                                smokePalette.highlight.copy(alpha = 0.96f),
-                                Color.White.copy(alpha = 0.98f),
+                    if (!face) {
+                        drawCircle(colors.gold.copy(alpha = 0.24f), (4f + 2.5f * bass.floatValue).dp.toPx(), Offset(endX, y))
+                        drawCircle(colors.gold, 2.2.dp.toPx(), Offset(endX, y))
+                    }
+                } else {
+                    if (!face) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    smokePalette.secondary.copy(alpha = 0.35f),
+                                    smokePalette.primary.copy(alpha = 0.58f),
+                                    smokePalette.highlight.copy(alpha = 0.78f),
+                                ),
+                                startX = 0f,
+                                endX = endX.coerceAtLeast(1f),
                             ),
-                            startX = 0f,
-                            endX = endX.coerceAtLeast(1f),
+                            start = Offset(0f, y),
+                            end = Offset(endX, y),
+                            strokeWidth = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
                         )
-                    },
-                    start = Offset(0f, y),
-                    end = Offset(endX, y),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                if (!face) {
-                    // A lit head where the song has got to.
-                    drawCircle(smokePalette.primary.copy(alpha = 0.32f), (5f + 4f * bass.floatValue).dp.toPx(), Offset(endX, y))
-                    drawCircle(smokePalette.highlight, 2.dp.toPx(), Offset(endX, y))
+                    }
+                    drawLine(
+                        brush = if (face) {
+                            Brush.horizontalGradient(listOf(Ink.White.copy(alpha = 0.8f), Ink.White.copy(alpha = 0.8f)))
+                        } else {
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    smokePalette.primary.copy(alpha = 0.88f),
+                                    smokePalette.highlight.copy(alpha = 0.96f),
+                                    Color.White.copy(alpha = 0.98f),
+                                ),
+                                startX = 0f,
+                                endX = endX.coerceAtLeast(1f),
+                            )
+                        },
+                        start = Offset(0f, y),
+                        end = Offset(endX, y),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    if (!face) {
+                        // A lit head where the song has got to.
+                        drawCircle(smokePalette.primary.copy(alpha = 0.32f), (5f + 4f * bass.floatValue).dp.toPx(), Offset(endX, y))
+                        drawCircle(smokePalette.highlight, 2.dp.toPx(), Offset(endX, y))
+                    }
                 }
             }
         }

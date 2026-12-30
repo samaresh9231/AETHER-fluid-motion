@@ -969,7 +969,8 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
         LaunchedEffect(nav.tab, slot) { if (!holding) x.animateTo(nav.tab.ordinal * slot, snap) }
         val at = if (slot > 0f) x.value / slot else 0f
 
-        val lensOn = liquidGlassOn && page != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+        val lensOn = !colors.isLight && liquidGlassOn && page != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         // The flat capsule under the rooms; with the lens it gives way while the lens is up.
         Box(
             Modifier
@@ -988,7 +989,7 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
         Row(Modifier.fillMaxSize().layerBackdrop(row)) {
             tabs.forEach { tab ->
                 val near = (1f - abs(at - tab.ordinal)).coerceIn(0f, 1f)
-                val color = lerp(Ink.Grey, Ink.White, near)
+                val color = lerp(colors.textSecondary, colors.textPrimary, near)
                 Column(
                     Modifier
                         .weight(1f)

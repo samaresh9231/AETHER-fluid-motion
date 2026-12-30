@@ -336,9 +336,31 @@ private fun StatueRimLight(
 private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modifier) {
     if (color == Color.Transparent) return
     val isLight = LocalAetherColors.current.isLight
+    if (isLight) {
+        // Draw directly with SrcOver behind the silhouette shadow and dark ink dots.
+        // Using BlendMode.Multiply inside a transparent graphicsLayer buffer outputs zero pixels!
+        Box(
+            modifier.drawWithCache {
+                val center = Offset(size.width * 0.5f, size.height * 0.34f)
+                val radius = maxOf(size.width, size.height) * 0.78f
+                val brush = Brush.radialGradient(
+                    0f to color.copy(alpha = 0.60f),
+                    0.42f to color.copy(alpha = 0.32f),
+                    0.76f to color.copy(alpha = 0.10f),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = radius,
+                )
+                onDrawBehind {
+                    drawRect(brush, alpha = (alpha() * 0.65f).coerceIn(0f, 1f))
+                }
+            },
+        )
+        return
+    }
     Box(
         modifier
-            .graphicsLayer { this.alpha = (alpha() * if (isLight) 0.55f else 1f).coerceIn(0f, 1f) }
+            .graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
             .drawWithCache {
                 val center = Offset(size.width * 0.5f, size.height * 0.34f)
                 val radius = maxOf(size.width, size.height) * 0.78f
@@ -351,10 +373,7 @@ private fun RimLayer(color: Color, alpha: () -> Float, modifier: Modifier = Modi
                     radius = radius,
                 )
                 onDrawBehind {
-                    drawRect(
-                        brush,
-                        blendMode = if (isLight) androidx.compose.ui.graphics.BlendMode.Multiply else androidx.compose.ui.graphics.BlendMode.Screen,
-                    )
+                    drawRect(brush, blendMode = androidx.compose.ui.graphics.BlendMode.Screen)
                 }
             },
     )
@@ -899,6 +918,7 @@ private fun Filters(filters: List<FeedFilter>, selected: String?, onScreen: () -
             }
         }
     }
+    val isLight = LocalAetherColors.current.isLight
     LazyRow(
         state = state,
         modifier = Modifier
@@ -927,9 +947,14 @@ private fun Filters(filters: List<FeedFilter>, selected: String?, onScreen: () -
     ) {
         items(count * Laps, key = { it }) { i ->
             val f = filters[i % count]
-            // Each capsule a picture, so the ribbon's every step is a few quads, and its words slide
-            // with it instead of snapping from pixel to pixel against their glass.
-            GlassPill(f.title, onClick = { onSelect(f.title) }, lit = f.title == selected, modifier = Modifier.retained())
+            // In dark mode each capsule is retained as a picture; in light mode skip retained()
+            // because Offscreen layers clip the soft layered shadow to the pill bounds.
+            GlassPill(
+                f.title,
+                onClick = { onSelect(f.title) },
+                lit = f.title == selected,
+                modifier = if (isLight) Modifier else Modifier.retained(),
+            )
         }
     }
 }

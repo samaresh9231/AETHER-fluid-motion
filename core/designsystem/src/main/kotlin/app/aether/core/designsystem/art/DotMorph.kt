@@ -155,10 +155,11 @@ class DotMorph private constructor(private val meshes: List<Mesh>, inkColor: Int
         fun tone(x: Float, y: Float): Float {
             val c = pixels[((y - top) / scale).toInt().coerceIn(0, bh - 1) * bw + ((x - left) / scale).toInt().coerceIn(0, bw - 1)]
             val l = (0.2126f * ((c shr 16) and 255) + 0.7152f * ((c shr 8) and 255) + 0.0722f * (c and 255)) / 255f
-            val t = ((l - 0.5f) * contrast + 0.5f).coerceIn(0f, 1f)
-            if (!lightPaper) return t
+            if (!lightPaper) return ((l - 0.5f) * contrast + 0.5f).coerceIn(0f, 1f)
             val a = ((c ushr 24) and 255) / 255f
-            return (1f - t) * a
+            val lifted = ((l - 0.5f) * 0.85f + 0.60f).coerceIn(0f, 1f)
+            val darkness = Math.pow((1f - lifted).toDouble(), 1.25).toFloat()
+            return (darkness * 0.62f) * a
         }
     }
 
@@ -341,7 +342,7 @@ class DotMorph private constructor(private val meshes: List<Mesh>, inkColor: Int
                 meshes += mesh
                 first += count
             }
-            return DotMorph(meshes, if (lightPaper) 0xFF141412.toInt() else android.graphics.Color.WHITE)
+            return DotMorph(meshes, if (lightPaper) 0xFF24221E.toInt() else android.graphics.Color.WHITE)
         }
     }
 }

@@ -28,17 +28,30 @@ import app.aether.core.designsystem.theme.Type
  */
 @Composable
 fun LightCross(modifier: Modifier = Modifier, size: Dp = 120.dp, intensity: Float = 1f) {
-    Canvas(modifier.size(size)) { drawLightCross(intensity) }
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
+    Canvas(modifier.size(size)) {
+        drawLightCross(
+            intensity = intensity,
+            tint = if (colors.isLight) colors.gold else Color.White,
+            blend = if (colors.isLight) BlendMode.SrcOver else BlendMode.Plus,
+        )
+    }
 }
 
-fun DrawScope.drawLightCross(intensity: Float = 1f, centre: Offset = center, extent: Float = size.minDimension) {
+fun DrawScope.drawLightCross(
+    intensity: Float = 1f,
+    centre: Offset = center,
+    extent: Float = size.minDimension,
+    tint: Color = Color.White,
+    blend: BlendMode = BlendMode.Plus,
+) {
     val i = intensity.coerceIn(0f, 1.5f)
     val s = extent
-    val white = Color.White
+    val white = tint
     // Halo
     drawCircle(
         Brush.radialGradient(listOf(white.copy(alpha = 0.42f * i), white.copy(alpha = 0.08f * i), Color.Transparent), centre, s * 0.3f),
-        radius = s * 0.3f, center = centre, blendMode = BlendMode.Plus,
+        radius = s * 0.3f, center = centre, blendMode = blend,
     )
     fun beam(halfLength: Float, thickness: Float, alpha: Float, vertical: Boolean) {
         val brush = if (vertical) {
@@ -48,7 +61,7 @@ fun DrawScope.drawLightCross(intensity: Float = 1f, centre: Offset = center, ext
         }
         val topLeft = if (vertical) Offset(centre.x - thickness / 2, centre.y - halfLength) else Offset(centre.x - halfLength, centre.y - thickness / 2)
         val sz = if (vertical) Size(thickness, halfLength * 2) else Size(halfLength * 2, thickness)
-        drawRect(brush, topLeft, sz, blendMode = BlendMode.Plus)
+        drawRect(brush, topLeft, sz, blendMode = blend)
     }
     // Long vertical, shorter horizontal: a cross, not a plus.
     beam(s * 0.5f, s * 0.012f, 0.95f * i, vertical = true)

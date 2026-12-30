@@ -41,6 +41,7 @@ import app.aether.core.designsystem.glass.rememberLiquidState
 import app.aether.core.designsystem.glass.translucent
 import app.aether.core.designsystem.theme.Corners
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Type
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -67,6 +68,11 @@ fun WakeSeekBar(
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     val reduce = LocalReduceMotion.current
+    val colors = LocalAetherColors.current
+    val playedColor = if (colors.isLight) colors.gold else Ink.White
+    val unplayedColor = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.26f)
+    val activeTimeColor = if (colors.isLight) colors.textPrimary else Ink.White
+    val restTimeColor = if (colors.isLight) colors.textSecondary else Ink.Grey
     val wake = remember(bars) { List(bars) { Animatable(0f) } }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -82,7 +88,7 @@ fun WakeSeekBar(
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt(clock(shownMs), Type.Meta.copy(fontFeatureSettings = "tnum"), color = if (dragging) Ink.White else Ink.Grey, modifier = Modifier.width(42.dp))
+        Txt(clock(shownMs), Type.Meta.copy(fontFeatureSettings = "tnum"), color = if (dragging) activeTimeColor else restTimeColor, modifier = Modifier.width(42.dp))
         Box(
             Modifier
                 .weight(1f)
@@ -142,7 +148,7 @@ fun WakeSeekBar(
                     val played = (i + 0.5f) / bars <= fraction
                     val h = base + (tall - base) * wake[i].value
                     drawRoundRect(
-                        color = if (played) Ink.White else Ink.White.copy(alpha = 0.26f),
+                        color = if (played) playedColor else unplayedColor,
                         topLeft = Offset(x - barWidth / 2, (size.height - h) / 2),
                         size = Size(barWidth, h),
                         cornerRadius = CornerRadius(barWidth / 2),
@@ -153,7 +159,7 @@ fun WakeSeekBar(
         Txt(
             if (durationMs > 0) "-" + clock(max(0, durationMs - shownMs)) else "",
             Type.Meta.copy(fontFeatureSettings = "tnum"),
-            color = Ink.Grey,
+            color = restTimeColor,
             align = TextAlign.End,
             modifier = Modifier.width(46.dp),
         )

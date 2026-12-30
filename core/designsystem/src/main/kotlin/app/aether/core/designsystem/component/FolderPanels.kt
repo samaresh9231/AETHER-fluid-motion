@@ -53,6 +53,23 @@ internal object FolderPanels {
         }
     }
 
+    /** The back panel for light mode: warm parchment stone with a crisp hairline edge. */
+    fun backLight(w: Int, h: Int, density: Density): ImageBitmap = sharedOf("backLight:$w:$h:${density.density}") {
+        paint(w, h) { canvas ->
+            val path = outline(FolderBackShape, w, h, density)
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = vertical(h.toFloat(), Color(0xFFE5E3DB), Color(0xFFD9D6CC))
+            }
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1f * density.density
+                color = 0x20000000
+            }
+            canvas.drawPath(path, fill)
+            canvas.drawPath(path, stroke)
+        }
+    }
+
     /** The front's glass, under its frost. */
     fun frontGlass(w: Int, h: Int, density: Density): ImageBitmap = sharedOf("glass:$w:$h") {
         paint(w, h) { canvas ->

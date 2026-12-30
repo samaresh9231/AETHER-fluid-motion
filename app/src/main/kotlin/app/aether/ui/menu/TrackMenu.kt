@@ -36,6 +36,7 @@ import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.theme.Corners
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.Track
@@ -156,6 +157,7 @@ fun TrackMenu(track: Track, close: () -> Unit, inPlayer: Boolean = false) {
 private fun NewPlaylistLine(fallback: String, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    val colors = LocalAetherColors.current
     LaunchedEffect(Unit) { focus.requestFocus() }
     val finish = { onDone(name.trim().ifEmpty { fallback }) }
     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -167,8 +169,8 @@ private fun NewPlaylistLine(fallback: String, onDone: (String) -> Unit) {
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                textStyle = Type.TitleSmall.copy(color = Ink.White),
-                cursorBrush = SolidColor(Ink.White),
+                textStyle = Type.TitleSmall.copy(color = if (colors.isLight) colors.textPrimary else Ink.White),
+                cursorBrush = SolidColor(if (colors.isLight) colors.textPrimary else Ink.White),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { finish() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -176,7 +178,7 @@ private fun NewPlaylistLine(fallback: String, onDone: (String) -> Unit) {
         }
         IconAction(Glyph.Check, "Make the playlist", { finish() }, size = 17.dp)
     }
-    Box(Modifier.fillMaxWidth().height(0.5.dp).background(Ink.White.copy(alpha = 0.6f)))
+    Box(Modifier.fillMaxWidth().height(0.5.dp).background(if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.6f)))
 }
 
 /** A group's name in small spaced capitals, over a hairline: no boxes, the type carries it. */

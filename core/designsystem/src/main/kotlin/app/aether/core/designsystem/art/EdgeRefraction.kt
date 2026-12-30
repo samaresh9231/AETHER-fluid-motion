@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import app.aether.core.designsystem.glass.LocalReduceMotion
+import app.aether.core.designsystem.theme.LocalAetherColors
 
 /**
  * The edge glass for a row of folders: the same bending of light, about half as strong, so each
@@ -39,7 +40,7 @@ fun Modifier.edgeRefraction(
     chromaDp: Float = 3.5f,
     smearDp: Float = 6f,
 ): Modifier {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || LocalReduceMotion.current) return this
+    if (LocalAetherColors.current.isLight || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || LocalReduceMotion.current) return this
     val density = LocalDensity.current.density
     val left by animateFloatAsState(if (state == null || state.canScrollBackward) 1f else 0f, tween(260), label = "left")
     val right by animateFloatAsState(if (state == null || state.canScrollForward) 1f else 0f, tween(260), label = "right")

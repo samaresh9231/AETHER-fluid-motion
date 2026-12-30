@@ -86,6 +86,7 @@ fun StepIndicator(state: LazyListState, modifier: Modifier = Modifier, maxPages:
     val wide = 24.dp
     val gap = 6.dp
     val width = dot * (pages - 1) + wide + gap * (pages - 1)
+    val indicatorColors = app.aether.core.designsystem.theme.LocalAetherColors.current
     Canvas(
         modifier
             .semantics { contentDescription = "Page ${current + 1} of $pages" }
@@ -97,16 +98,18 @@ fun StepIndicator(state: LazyListState, modifier: Modifier = Modifier, maxPages:
         val w = wide.toPx()
         val g = gap.toPx()
         val r = CornerRadius(d / 2f)
+        val activeInk = if (indicatorColors.isLight) indicatorColors.gold else Ink.White
+        val dimInk = if (indicatorColors.isLight) indicatorColors.edge else Ink.White.copy(alpha = 0.26f)
         var x = 0f
         for (j in 0 until pages) {
             val weight = (1f - abs(bar - j)).coerceIn(0f, 1f)
             val size = d + (w - d) * weight
             val done = j < current
-            val track = if (done) Ink.White else Ink.White.copy(alpha = 0.26f)
+            val track = if (done) activeInk else dimInk
             drawRoundRect(track, Offset(x, 0f), Size(size, d), r)
             if (j == current) {
                 val f = fill.value.coerceIn(0f, 1f)
-                if (f > 0.002f) drawRoundRect(Ink.White, Offset(x, 0f), Size(d + (size - d) * f, d), r)
+                if (f > 0.002f) drawRoundRect(activeInk, Offset(x, 0f), Size(d + (size - d) * f, d), r)
             }
             x += size + g
         }

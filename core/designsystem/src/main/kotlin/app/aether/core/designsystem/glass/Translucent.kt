@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.glass.backdrop.drawBackdrop
 import app.aether.core.designsystem.glass.backdrop.effects.blur
 
@@ -43,27 +44,46 @@ import app.aether.core.designsystem.glass.backdrop.effects.blur
  * almost everything in AETHER sits, it reads as the same material as the floating glass.
  * [lit] brightens it: a chosen tab, a selected chip.
  */
-fun Modifier.translucent(shape: Shape, lit: Boolean = false, strength: Float = 1f): Modifier = this
-    .clip(shape)
-    .background(
-        Brush.verticalGradient(
-            listOf(
-                Ink.White.copy(alpha = (if (lit) 0.20f else 0.085f) * strength),
-                Ink.White.copy(alpha = (if (lit) 0.11f else 0.035f) * strength),
-            ),
-        ),
-    )
-    .drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val rim = Brush.verticalGradient(
-            listOf(Ink.White.copy(alpha = (if (lit) 0.55f else 0.30f) * strength), Ink.White.copy(alpha = 0.06f * strength), Ink.White.copy(alpha = 0.12f * strength)),
-        )
-        val width = 0.8.dp.toPx()
-        onDrawWithContent {
-            drawContent()
-            drawOutline(outline, rim, style = Stroke(width))
-        }
+@Composable
+fun Modifier.translucent(shape: Shape, lit: Boolean = false, strength: Float = 1f): Modifier {
+    val colors = LocalAetherColors.current
+    if (colors.isLight) {
+        val fill = if (lit) colors.surfaceMuted else colors.surface
+        val stroke = if (lit) colors.edge else colors.hairline
+        return this
+            .clip(shape)
+            .background(fill)
+            .drawWithCache {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val width = 0.8.dp.toPx()
+                onDrawWithContent {
+                    drawContent()
+                    drawOutline(outline, stroke, style = Stroke(width))
+                }
+            }
     }
+    return this
+        .clip(shape)
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    Ink.White.copy(alpha = (if (lit) 0.20f else 0.085f) * strength),
+                    Ink.White.copy(alpha = (if (lit) 0.11f else 0.035f) * strength),
+                ),
+            ),
+        )
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val rim = Brush.verticalGradient(
+                listOf(Ink.White.copy(alpha = (if (lit) 0.55f else 0.30f) * strength), Ink.White.copy(alpha = 0.06f * strength), Ink.White.copy(alpha = 0.12f * strength)),
+            )
+            val width = 0.8.dp.toPx()
+            onDrawWithContent {
+                drawContent()
+                drawOutline(outline, rim, style = Stroke(width))
+            }
+        }
+}
 
 private const val EdgeScale = 0.25f
 
@@ -79,6 +99,7 @@ enum class Edge { Top, Bottom }
  */
 @Composable
 fun BoxScope.EdgeBlur(edge: Edge, height: Dp, modifier: Modifier = Modifier) {
+    val colors = LocalAetherColors.current
     val backdrop = LocalGlassBackdrop.current
     val density = LocalDensity.current
     val top = edge == Edge.Top
@@ -86,6 +107,16 @@ fun BoxScope.EdgeBlur(edge: Edge, height: Dp, modifier: Modifier = Modifier) {
     // Stops are written from the screen's edge (0) to the zone's inner end (1), and flipped for the bottom.
     fun along(vararg stops: Pair<Float, Color>): Brush =
         Brush.verticalGradient(*(if (top) stops else stops.map { (1f - it.first) to it.second }.reversed().toTypedArray()))
+    if (colors.isLight) {
+        val g = colors.ground
+        Box(
+            zone.background(
+                if (top) along(0f to g.copy(alpha = 0.94f), 0.52f to g.copy(alpha = 0.55f), 1f to Color.Transparent)
+                else along(0f to g.copy(alpha = 0.96f), 0.45f to g.copy(alpha = 0.62f), 1f to Color.Transparent),
+            ),
+        )
+        return
+    }
     if (LocalGlassQuality.current == GlassQuality.Simple || backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         // PODIUM's scroll edge: the page fades into the black instead of frosting. Over a black room
         // that's the same as fading the page itself, and costs one gradient.

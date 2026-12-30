@@ -57,6 +57,7 @@ import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.glass.GlassWeight
 import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.transfer.ImportFormat
 import app.aether.transfer.Transfer
@@ -114,6 +115,7 @@ fun ImportPane(onClose: () -> Unit) {
 @Composable
 private fun Choose(onFile: () -> Unit, onLink: (String) -> Unit) {
     val context = LocalContext.current
+    val colors = LocalAetherColors.current
     var link by remember { mutableStateOf("") }
     Txt("Bring playlists in", Type.Display, align = TextAlign.Center)
     Spacer(Modifier.height(22.dp))
@@ -136,8 +138,8 @@ private fun Choose(onFile: () -> Unit, onLink: (String) -> Unit) {
             value = link,
             onValueChange = { link = it },
             singleLine = true,
-            textStyle = Type.Body.copy(color = Ink.White, textAlign = TextAlign.Center),
-            cursorBrush = SolidColor(Ink.White),
+            textStyle = Type.Body.copy(color = if (colors.isLight) colors.textPrimary else Ink.White, textAlign = TextAlign.Center),
+            cursorBrush = SolidColor(if (colors.isLight) colors.textPrimary else Ink.White),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { if (link.isNotBlank()) onLink(link) }),
             modifier = Modifier.fillMaxWidth(),
@@ -166,15 +168,18 @@ private fun Choose(onFile: () -> Unit, onLink: (String) -> Unit) {
 /** Under way: what, how far, and a way to stop. */
 @Composable
 private fun Working(title: String, detail: String?, fraction: Float?, onStop: () -> Unit) {
+    val colors = LocalAetherColors.current
+    val trackColor = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.14f)
+    val fillColor = if (colors.isLight) colors.gold else Ink.White.copy(alpha = 0.85f)
     Txt(title, Type.Display, align = TextAlign.Center, maxLines = 2)
     Spacer(Modifier.height(12.dp))
     Strapline(detail ?: "Reading")
     Spacer(Modifier.height(22.dp))
     if (fraction != null) {
-        // The keep line's way of showing how far: a hairline, and the part done in white.
+        // The keep line's way of showing how far: a hairline, and the part done in white (or gold in light mode).
         Canvas(Modifier.fillMaxWidth(0.7f).height(2.dp)) {
-            drawLine(Ink.White.copy(alpha = 0.14f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
-            drawLine(Ink.White.copy(alpha = 0.85f), Offset(0f, size.height / 2), Offset(size.width * fraction.coerceIn(0f, 1f), size.height / 2), size.height)
+            drawLine(trackColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
+            drawLine(fillColor, Offset(0f, size.height / 2), Offset(size.width * fraction.coerceIn(0f, 1f), size.height / 2), size.height)
         }
     } else {
         GridDots(size = 16.dp)
@@ -317,8 +322,9 @@ fun ExportPane(playlistId: Long, title: String, onClose: () -> Unit) {
 @Composable
 private fun Pane(label: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val tallest = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
+    val colors = LocalAetherColors.current
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).pointerInput(Unit) { detectTapGestures { onDismiss() } }.imePadding(),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (colors.isLight) 0.28f else 0.6f)).pointerInput(Unit) { detectTapGestures { onDismiss() } }.imePadding(),
         contentAlignment = Alignment.Center,
     ) {
         Column(

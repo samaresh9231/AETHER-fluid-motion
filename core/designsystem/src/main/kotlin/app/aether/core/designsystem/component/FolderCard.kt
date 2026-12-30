@@ -219,10 +219,17 @@ fun FolderCard(
             // drawing, every frame they rose in flight painted that large curved outline again, worked
             // out by the processor and sent to the GPU each time.
             Spacer(
-                Modifier.fillMaxSize().drawWithCache {
-                    val back = FolderPanels.back(size.width.roundToInt(), size.height.roundToInt(), this)
-                    onDrawBehind { drawImage(back) }
-                },
+                Modifier
+                    .fillMaxSize()
+                    .layeredShadow(FolderBackShape, ElevationLevel.Low, press = { press.value })
+                    .drawWithCache {
+                        val back = if (colors.isLight) {
+                            FolderPanels.backLight(size.width.roundToInt(), size.height.roundToInt(), this)
+                        } else {
+                            FolderPanels.back(size.width.roundToInt(), size.height.roundToInt(), this)
+                        }
+                        onDrawBehind { drawImage(back) }
+                    },
             )
             // The playlist's songs peeking out of the back and rising: plain rounded cards, which the
             // GPU draws as they move, each cover as it is (nothing is written on them, nothing darkens them).
@@ -345,9 +352,10 @@ private fun wordsArrive(t: Float): Float = ((t - 0.2f) / 0.45f).coerceIn(0f, 1f)
 
 @Composable
 private fun FolderWords(title: String, detail: String?, modifier: Modifier) {
+    val colors = app.aether.core.designsystem.theme.LocalAetherColors.current
     Column(modifier, horizontalAlignment = Alignment.End) {
         Txt(title, Type.TitleSmall, color = Color.White, maxLines = 2, align = TextAlign.End)
-        if (detail != null) Txt(detail, Type.Label, color = Color.White.copy(alpha = 0.72f), maxLines = 1, upper = true)
+        if (detail != null) Txt(detail, Type.Label, color = if (colors.isLight) colors.textSecondary else Color.White.copy(alpha = 0.72f), maxLines = 1, upper = true)
     }
 }
 

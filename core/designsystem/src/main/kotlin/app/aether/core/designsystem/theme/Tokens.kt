@@ -129,7 +129,7 @@ val LightColors = AetherColors(
     glassTint = Color(0xFFFFFFFF),       // solid white (no transparency/frost in light mode)
     signal = Color(0xFFB42318),          // ~5.9:1 on #F3F2EE (WCAG AA)
     gold = Color(0xFF7D5E16),            // ~5.4:1 on #F3F2EE (WCAG AA burnished gold)
-    halftoneInk = Color(0xFF141412),
+    halftoneInk = Color(0xFF24221E),
 )
 
 val LocalAetherColors = staticCompositionLocalOf { DarkColors }

@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import app.aether.core.designsystem.art.PrintFilter
 import app.aether.core.designsystem.art.SoftArt
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.model.Artwork
 
 /**
@@ -22,6 +23,11 @@ import app.aether.core.model.Artwork
  */
 @Composable
 fun Frost(artwork: Artwork, modifier: Modifier = Modifier) {
+    val colors = LocalAetherColors.current
+    if (colors.isLight) {
+        Box(modifier.background(colors.surface))
+        return
+    }
     Box(modifier) {
         if (!artwork.isEmpty) {
             SoftArt(

@@ -66,6 +66,7 @@ import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.glass.LocalReduceMotion
 import app.aether.core.designsystem.theme.FluidSpring
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.EqKind
@@ -189,7 +190,8 @@ fun EqualiserScreen() {
             item(key = "colophon") { Colophon() }
         }
 
-        // What the band passes under, once it's pinned: the page's top goes dark as it arrives.
+        val eqColors = LocalAetherColors.current
+        // What the band passes under, once it's pinned: the page's top goes dark (or warm off-white) as it arrives.
         Box(
             Modifier
                 .fillMaxWidth()
@@ -199,7 +201,7 @@ fun EqualiserScreen() {
                     val near = 56.dp.toPx()
                     alpha = if (at == null) (if (list.firstVisibleItemIndex >= BandIndex) 1f else 0f) else ((pinAt + near - at) / near).coerceIn(0f, 1f)
                 }
-                .background(Ink.Black),
+                .background(eqColors.ground),
         )
         Column(
             Modifier
@@ -210,7 +212,7 @@ fun EqualiserScreen() {
                     translationY = (at ?: pinAt).coerceAtLeast(pinAt)
                 },
         ) {
-            Column(Modifier.fillMaxWidth().height(BandHeight).background(Ink.Black).padding(horizontal = Space.edge)) {
+            Column(Modifier.fillMaxWidth().height(BandHeight).background(eqColors.ground).padding(horizontal = Space.edge)) {
                 Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                         Txt(listOfNotNull(chosen.group, chosen.name).joinToString(" "), Type.TitleSmall, maxLines = 1)
@@ -223,7 +225,7 @@ fun EqualiserScreen() {
                 Curve(chosen, on, Modifier.fillMaxWidth().weight(1f))
                 Spacer(Modifier.height(6.dp))
             }
-            Box(Modifier.fillMaxWidth().height(22.dp).background(Brush.verticalGradient(listOf(Ink.Black, Color.Transparent))))
+            Box(Modifier.fillMaxWidth().height(22.dp).background(Brush.verticalGradient(listOf(eqColors.ground, Color.Transparent))))
         }
     }
 }
@@ -241,6 +243,8 @@ private fun Head(title: String, detail: String? = null) {
 
 @Composable
 private fun ProfileRow(profile: EqProfile, chosen: Boolean, onRemove: (() -> Unit)? = null, onChoose: () -> Unit) {
+    val colors = LocalAetherColors.current
+    val dividerColor = if (colors.isLight) colors.hairline else Ink.White.copy(alpha = 0.16f)
     Row(
         Modifier
             .fillMaxWidth()
@@ -251,7 +255,7 @@ private fun ProfileRow(profile: EqProfile, chosen: Boolean, onRemove: (() -> Uni
             .quietClick(onChoose)
             .drawBehind {
                 val inset = Space.edge.toPx()
-                drawLine(Ink.White.copy(alpha = 0.16f), Offset(inset, 0f), Offset(size.width - inset, 0f), strokeWidth = 0.5.dp.toPx())
+                drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), strokeWidth = 0.5.dp.toPx())
             }
             .heightIn(min = 62.dp)
             .padding(horizontal = Space.edge, vertical = 10.dp),
@@ -264,7 +268,7 @@ private fun ProfileRow(profile: EqProfile, chosen: Boolean, onRemove: (() -> Uni
         if (onRemove != null) IconAction(Glyph.Trash, "Remove ${profile.name}", onRemove, size = 15.dp, tint = Ink.Grey)
         if (chosen) {
             Spacer(Modifier.width(10.dp))
-            Icon(Glyph.Check, size = 16.dp, color = Ink.White)
+            Icon(Glyph.Check, size = 16.dp, color = if (colors.isLight) colors.gold else Ink.White)
         }
     }
 }
@@ -273,6 +277,12 @@ private fun ProfileRow(profile: EqProfile, chosen: Boolean, onRemove: (() -> Uni
 @Composable
 private fun Curve(profile: EqProfile, on: Boolean, modifier: Modifier) {
     val reduce = LocalReduceMotion.current
+    val colors = LocalAetherColors.current
+    val labelColor = if (colors.isLight) colors.textSecondary else Ink.Dim
+    val zeroLineColor = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.3f)
+    val gridLineColor = if (colors.isLight) colors.hairline else Ink.White.copy(alpha = 0.09f)
+    val fillTint = if (colors.isLight) colors.gold else Ink.White
+    val curveColor = if (colors.isLight) (if (on) colors.gold else colors.textTertiary) else (if (on) Ink.White else Ink.Dim)
     val drawn = remember { Drawn() }
     val target = remember(profile.id, on) { if (on) EqMath.curve(profile.filters, Points) else FloatArray(Points) }
     LaunchedEffect(target) {
@@ -309,7 +319,7 @@ private fun Curve(profile: EqProfile, on: Boolean, modifier: Modifier) {
         }
     }
     val measurer = rememberTextMeasurer()
-    val label = remember { Type.Label.copy(fontSize = 8.sp, color = Ink.Dim) }
+    val label = remember(labelColor) { Type.Label.copy(fontSize = 8.sp, color = labelColor) }
     Canvas(modifier) {
         @Suppress("UNUSED_EXPRESSION") drawn.frame
         val foot = 14.dp.toPx()
@@ -317,11 +327,11 @@ private fun Curve(profile: EqProfile, on: Boolean, modifier: Modifier) {
         val mid = h / 2f
         val perDb = mid / RangeDb
         val hair = 0.5.dp.toPx()
-        drawLine(Ink.White.copy(alpha = 0.3f), Offset(0f, mid), Offset(size.width, mid), hair)
-        for (db in listOf(-6f, 6f)) drawLine(Ink.White.copy(alpha = 0.09f), Offset(0f, mid - db * perDb), Offset(size.width, mid - db * perDb), hair)
+        drawLine(zeroLineColor, Offset(0f, mid), Offset(size.width, mid), hair)
+        for (db in listOf(-6f, 6f)) drawLine(gridLineColor, Offset(0f, mid - db * perDb), Offset(size.width, mid - db * perDb), hair)
         for ((hz, name) in Marks) {
             val x = EqMath.across(hz) * size.width
-            drawLine(Ink.White.copy(alpha = 0.09f), Offset(x, 0f), Offset(x, h), hair)
+            drawLine(gridLineColor, Offset(x, 0f), Offset(x, h), hair)
             val text = measurer.measure(name, label)
             drawText(text, topLeft = Offset(x - text.size.width / 2f, size.height - text.size.height))
         }
@@ -335,8 +345,8 @@ private fun Curve(profile: EqProfile, on: Boolean, modifier: Modifier) {
         }
         fill.lineTo(size.width, mid)
         fill.close()
-        drawPath(fill, Brush.verticalGradient(0f to Ink.White.copy(alpha = 0.2f), 0.5f to Ink.White.copy(alpha = 0.03f), 1f to Ink.White.copy(alpha = 0.2f), startY = 0f, endY = h))
-        drawPath(line, if (on) Ink.White else Ink.Dim, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(fill, Brush.verticalGradient(0f to fillTint.copy(alpha = 0.2f), 0.5f to fillTint.copy(alpha = 0.03f), 1f to fillTint.copy(alpha = 0.2f), startY = 0f, endY = h))
+        drawPath(line, curveColor, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.LocalAetherColors
 import app.aether.core.designsystem.theme.Motion
 import kotlinx.coroutines.launch
 
@@ -35,6 +36,9 @@ fun ThinSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier 
     val scope = rememberCoroutineScope()
     val held = remember { Animatable(0f) }
     val change by rememberUpdatedState(onValueChange)
+    val colors = LocalAetherColors.current
+    val trackColor = if (colors.isLight) colors.edge else Ink.White.copy(alpha = 0.26f)
+    val fillColor = if (colors.isLight) colors.gold else Ink.White.copy(alpha = 0.92f)
     Spacer(
         modifier
             .height(44.dp)
@@ -62,9 +66,9 @@ fun ThinSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier 
                 val thick = (6f + 4f * held.value).dp.toPx()
                 val top = (size.height - thick) / 2f
                 val radius = CornerRadius(thick / 2f)
-                drawRoundRect(Ink.White.copy(alpha = 0.26f), Offset(0f, top), Size(size.width, thick), radius)
+                drawRoundRect(trackColor, Offset(0f, top), Size(size.width, thick), radius)
                 val filled = size.width * value.coerceIn(0f, 1f)
-                if (filled > 0f) drawRoundRect(Ink.White.copy(alpha = 0.92f), Offset(0f, top), Size(filled.coerceAtLeast(thick), thick), radius)
+                if (filled > 0f) drawRoundRect(fillColor, Offset(0f, top), Size(filled.coerceAtLeast(thick), thick), radius)
             },
     )
 }
