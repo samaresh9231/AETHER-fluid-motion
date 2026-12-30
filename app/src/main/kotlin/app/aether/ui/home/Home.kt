@@ -241,12 +241,37 @@ fun HomeScreen() {
         contentPadding = PaddingValues(bottom = 0.dp),
     ) {
         // A photograph, not the service's abstract backdrop: the first cover on the page.
-        item(key = "masthead") { Masthead(Modifier.separate(), onScreen = { list.firstVisibleItemIndex == 0 }, scrolling = { touching || list.isScrollInProgress }) }
+        item(key = "masthead") {
+            Masthead(
+                Modifier.separate(),
+                onScreen = { list.firstVisibleItemIndex == 0 },
+                scrolling = { touching || list.isScrollInProgress },
+                scrollOffset = { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else Int.MAX_VALUE },
+            )
+        }
         // Every row keeps its place in the list even while it's empty (the library's rows arrive a
         // frame after the page), so coming back restores the page exactly where it was left.
         item(key = "filters") {
             // Only the masthead can be above it: once it's scrolled off the top, it rests.
-            if (filters.isNotEmpty()) Filters(filters, filterTitle, onScreen = { list.firstVisibleItemIndex <= 1 }) { t -> filterTitle = if (filterTitle == t) null else t }
+            if (filters.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
+                Filters(filters, filterTitle, onScreen = { list.firstVisibleItemIndex <= 1 }) { t -> filterTitle = if (filterTitle == t) null else t }
+                if (filterTitle != null) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 4.dp),
+                    ) {
+                        Txt(
+                            "SHOWING  ·  ${filterTitle!!.uppercase()}",
+                            Type.Label,
+                            modifier = Modifier.align(Alignment.CenterStart).alpha(0.58f),
+                        )
+                        GlassPill(
+                            "CLEAR",
+                            onClick = { filterTitle = null },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
+                }
+            }
         }
         // Up where it's seen, and whatever the network does: this is the music that needs none, as
         // albums, the phone's own and what's been kept, each a shelf of its own.
@@ -315,7 +340,12 @@ fun HomeScreen() {
  * anything you're doing.
  */
 @Composable
-private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean, scrolling: () -> Boolean) {
+private fun Masthead(
+    modifier: Modifier = Modifier,
+    onScreen: () -> Boolean,
+    scrolling: () -> Boolean,
+    scrollOffset: () -> Int = { 0 },
+) {
     val reduce = LocalReduceMotion.current
     val context = LocalContext.current
     val statues = remember { Statues.map { Artwork.single("android.resource://${context.packageName}/$it", 493, 740) } }
@@ -387,7 +417,14 @@ private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean, scr
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val foot = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + DockHeight + RibbonHeight + 12.dp
     Box(modifier.fillMaxWidth().height((window - foot).coerceIn(480.dp, 760.dp)).onSizeChanged { box = it }) {
-        Box(Modifier.matchParentSize()) {
+        Box(
+            Modifier.matchParentSize().graphicsLayer {
+                if (!reduce) {
+                    val y = scrollOffset().coerceAtLeast(0).toFloat()
+                    translationY = y * 0.28f
+                }
+            },
+        ) {
             key(shown) {
                 TreatedArtwork(
                     statues[shown],
@@ -424,30 +461,51 @@ private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean, scr
                 )
             }
             // The room's darkness drawn in from the left and from below, so the figure stands out of it.
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.45f to Color.Transparent)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.4f to Color.Transparent, 0.72f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black)))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.62f), 0.45f to Color.Transparent)))
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.38f),
+                        0.36f to Color.Transparent,
+                        0.66f to Color.Black.copy(alpha = 0.48f),
+                        0.84f to Color.Black.copy(alpha = 0.86f),
+                        1f to Color.Black,
+                    ),
+                ),
+            )
         }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 20.dp)
+                .graphicsLayer {
+                    if (!reduce) {
+                        val y = scrollOffset().coerceAtLeast(0).toFloat()
+                        val fade = (1f - (y / 420f)).coerceIn(0f, 1f)
+                        alpha = fade
+                        translationY = -y * 0.12f
+                    }
+                },
         ) {
             Txt(
                 "Listen",
                 Type.Monument.copy(fontSize = Type.Monument.fontSize * 1.35f, lineHeight = Type.Monument.lineHeight * 1.35f),
                 align = TextAlign.Center,
-                modifier = Modifier,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .size(width = 36.dp, height = 1.dp)
+                    .background(Color.White.copy(alpha = 0.28f)),
+            )
+            Spacer(Modifier.height(10.dp))
             Txt(
-                "(made by-Samaresh.Dev)",
-                Type.Monument.copy(
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    letterSpacing = 1.4.sp,
-                ),
+                "MADE BY SAMARESH.DEV",
+                Type.Label.copy(letterSpacing = 0.22.sp * 10),
                 align = TextAlign.Center,
-                modifier = Modifier.alpha(0.68f),
+                modifier = Modifier.alpha(0.62f),
             )
         }
     }

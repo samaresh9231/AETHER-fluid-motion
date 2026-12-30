@@ -38,6 +38,7 @@ import app.aether.core.designsystem.component.StepIndicator
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import app.aether.core.designsystem.theme.Space
+import app.aether.core.designsystem.theme.editorialEnter
 import app.aether.core.model.Album
 import app.aether.core.model.Artist
 import app.aether.core.model.FeedSection
@@ -60,7 +61,7 @@ import app.aether.ui.detail.SleeveList
 @Composable
 fun SectionBlock(section: FeedSection, modifier: Modifier = Modifier, topSpace: Dp = 52.dp, playAsList: Boolean = false) {
     val actions = LocalActions.current
-    Column(modifier.separate().fillMaxWidth().padding(top = topSpace)) {
+    Column(modifier.separate().editorialEnter().fillMaxWidth().padding(top = topSpace)) {
         SectionHeading(
             section.title,
             strapline = section.strapline,
