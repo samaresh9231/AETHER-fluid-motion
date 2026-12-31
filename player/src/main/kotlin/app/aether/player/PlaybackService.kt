@@ -878,10 +878,17 @@ class PlaybackService : MediaLibraryService() {
             val now = SystemClock.elapsedRealtime()
             val last = retried?.takeIf { it.first == item.mediaId && now - it.third < RecoveryWindowMs }
             val attempts = last?.second ?: 0
-            if (attempts >= MaxRecoveries) return
+            if (attempts >= MaxRecoveries) {
+                // Giving up for now: don't leave the failed address cached for the next press of play.
+                env.invalidate(MediaId(item.mediaId))
+                return
+            }
             retried = Triple(item.mediaId, attempts + 1, now)
             Log.w("VoidBeat", "playback failed (${error.errorCodeName}); recovering ${item.mediaId}, attempt ${attempts + 1}", error)
-            env.invalidate(MediaId(item.mediaId))
+            // A dropped connection says nothing against the stream: try the same one again first.
+            val dropped = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            if (!dropped || attempts > 0) env.invalidate(MediaId(item.mediaId))
             val at = player.currentPosition
             player.seekTo(player.currentMediaItemIndex, at)
             // The listener's play or pause is kept as it was.
