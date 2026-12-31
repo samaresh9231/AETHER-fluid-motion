@@ -435,28 +435,28 @@ fun NowPlaying(
                         )
                     }
                 }
-                // Hyper-realistic volumetric cover-colored smoke billowing strictly along the played arc under the dial.
-                // No smoke while the song changes: it goes at once and fades back once the new song is in.
-                val smokeShow = remember { Animatable(1f) }
-                var smokeSong by remember { mutableStateOf(track.id.value) }
+                // Cover-colored volumetric aurora with organic curling wisps rising strictly from the played arc of the dial.
+                // Fades out during song change so it never clashes with the Ten Rings transition, then returns smoothly.
+                val auroraShow = remember { Animatable(1f) }
+                var auroraSong by remember { mutableStateOf(track.id.value) }
                 LaunchedEffect(track.id.value) {
-                    if (smokeSong != track.id.value) {
-                        smokeSong = track.id.value
-                        smokeShow.snapTo(0f)
+                    if (auroraSong != track.id.value) {
+                        auroraSong = track.id.value
+                        auroraShow.snapTo(0f)
                     }
-                    if (smokeShow.value < 1f) {
+                    if (auroraShow.value < 1f) {
                         kotlinx.coroutines.delay(2200)
-                        smokeShow.animateTo(1f, tween(700))
+                        auroraShow.animateTo(1f, tween(700))
                     }
                 }
-                DialSmokeBackdrop(
+                DialAuroraBackdrop(
                     position = dialPosition,
                     durationMs = state.durationMs,
                     dialRadius = stage.dialRadius,
                     dialPivotY = stage.dialPivotY,
                     palette = dialColours,
                     running = shown && state.isPlaying && !still && !lyricsUp,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * smokeShow.value },
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * auroraShow.value },
                 )
                 // Reactive atmospheric background surge + inward/outward particle field during Ten Rings VFX.
                 if (tenRingsActive && !reduceMotion) {
@@ -1213,7 +1213,7 @@ internal fun quality(heard: HeardFormat?): String? {
     val parts = buildList {
         heard.codec?.let { add(it.replace("MP4A-LATM", "AAC").replace("MP4A", "AAC")) }
         if (heard.lossless && heard.bitDepth != null) add("${heard.bitDepth}-bit")
-        heard.sampleRateHz?.let { add("%.1f kHz".format(it / 1000f).replace(".0 ", " ")) }
+        heard.sampleRateHz?.let { add("%.1f kHz".format(java.util.Locale.US, it / 1000f).replace(".0 ", " ")) }
         if (!heard.lossless) heard.bitrateKbps?.let { add("$it kbps") }
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString("   ")
@@ -1409,7 +1409,7 @@ private fun Print(
         }
     }
 
-    BoxWithConstraints(
+    Box(
         modifier
             .graphicsLayer {
                 // The finger's pull, resisted as Apple's rubber band resists, so the print leans
@@ -2140,7 +2140,7 @@ private fun DialFace(palette: AnimatedSmokePalette, dialRadius: Dp, dialPivotY: 
                 )
                 drawArc(shadow, 180f, 180f, useCenter = true, topLeft = arcTopLeft(shadowR), size = arcSize(shadowR))
                 drawArc(glass, 180f, 180f, useCenter = true, topLeft = arcTopLeft(face), size = arcSize(face))
-                // Coloured light from the smoke, caught just inside the rim.
+                // Coloured light from the aurora, caught just inside the rim.
                 val spillR = face - 3.dp.toPx()
                 drawArc(spill, 180f, 180f, false, arcTopLeft(spillR), arcSize(spillR), style = Stroke(5.dp.toPx()), alpha = 0.48f)
                 // The recess: a dark groove with a lit lower lip.
@@ -2457,13 +2457,14 @@ private fun hsvToColor(h: Float, s: Float, v: Float): Color {
 }
 
 /**
- * Hyper-realistic AGSL GPU volumetric smoke shader beneath and curling out from under the dial:
- * - Two-stage double-domain-warped curl turbulence (rolling billows + fine wispy tendrils)
- * - Beer-Lambert optical self-shadowing & forward-scattering backlit rim illumination
- * - Dual parallax depth layers colored strictly by the album thumbnail palette
- * - Soft feathered under-dial base spill so it emerges organically from beneath the metal rim
+ * Cover-colored volumetric AGSL aurora shader rising strictly from the played portion of the dial arc:
+ * - Luminous rim glow hugging the played arc up to the red needle without filling the whole background
+ * - Multi-layered silky volumetric aurora curtains swept upward with graceful S-curves (no grass spikes)
+ * - Divergence-free curl eddies generating random small organic spiral curls and delicate wispy tendrils
+ * - Subtle shimmering stardust motes suspended inside the glowing aurora folds
+ * - Colored dynamically from the playing track's extracted cover palette (primary, secondary, highlight)
  */
-private const val VOLUMETRIC_SMOKE_AGSL = """
+private const val DIAL_AURORA_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
 uniform float iProgress;
@@ -2473,7 +2474,7 @@ uniform float3 iColor1;
 uniform float3 iColor2;
 uniform float3 iColor3;
 
-float2 rot(float2 p) {
+float2 rot2(float2 p) {
     return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
 }
 
@@ -2494,125 +2495,181 @@ float noise(float2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float fbm5(float2 p) {
-    float v = 0.0;
-    float a = 0.52;
-    for (int i = 0; i < 5; i++) {
-        v += a * noise(p);
-        p = rot(p) * 2.04 + float2(17.1, 31.7);
-        a *= 0.49;
-    }
-    return v;
-}
-
 float fbm4(float2 p) {
     float v = 0.0;
     float a = 0.5;
     for (int i = 0; i < 4; i++) {
         v += a * noise(p);
-        p = rot(p) * 2.02 + float2(11.3, 23.9);
+        p = rot2(p) * 2.03 + float2(13.7, 29.1);
         a *= 0.5;
     }
     return v;
 }
 
-// Soft curl-like swirl vector derived from orthogonal noise offsets
-float2 curlFlow(float2 p, float t) {
-    float n1 = fbm4(p + float2(t * 0.09, -t * 0.14));
-    float n2 = fbm4(p + float2(5.2 - t * 0.07, 1.3 + t * 0.11));
-    return float2(n1 - 0.5, n2 - 0.5) * 2.0;
+float fbm3(float2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    for (int i = 0; i < 3; i++) {
+        v += a * noise(p);
+        p = rot2(p) * 2.06 + float2(7.3, 19.4);
+        a *= 0.48;
+    }
+    return v;
 }
 
-// Divergence-free swirl (curl of a noise potential): eddies roll the smoke without bunching it into blobs.
-float2 vortex(float2 p) {
-    float e = 0.12;
-    float n = fbm4(p);
-    float dx = fbm4(p + float2(e, 0.0)) - n;
-    float dy = fbm4(p + float2(0.0, e)) - n;
+// Divergence-free 2D curl vector: creates smooth spiral eddies and random small curls.
+float2 curl2D(float2 p) {
+    float e = 0.08;
+    float n = fbm3(p);
+    float dx = fbm3(p + float2(e, 0.0)) - n;
+    float dy = fbm3(p + float2(0.0, e)) - n;
     return float2(dy, -dx) / e;
 }
 
-// Smoke density at height h above the rim.
-float density(float2 uv, float h, float t) {
-    // Buoyancy: parcels speed up as they rise (sqrt height), and the plume widens as it entrains air.
-    float2 p = float2(uv.x * 4.2 / (1.0 + 1.8 * h), sqrt(h + 0.03) * 3.4 - t * 0.34);
-    // Laminar off the rim, turbulent higher up.
-    float turb = smoothstep(0.0, 0.24, h);
-    p += vortex(p * 0.75 + float2(0.0, -t * 0.08)) * (0.08 + 0.30 * turb);
-    p += vortex(p * 1.9 + float2(7.3, -t * 0.16)) * (0.02 + 0.08 * turb);
-    float body = fbm5(p * 1.15);
-    float fine = fbm4(p * 3.6 + float2(3.1, -t * 0.12));
-    return smoothstep(0.14, 0.86, body + (fine - 0.5) * 0.45);
+// Ridged silk fold helper: turns smooth warped noise into luminous, flowing aurora ribbons.
+float silkFold(float2 p, float freq) {
+    float w = sin(p.x * freq + fbm3(p * 1.45) * 4.2);
+    float ridge = 1.0 - abs(w);
+    return pow(max(ridge, 0.0001), 2.35);
 }
 
 half4 main(float2 fragCoord) {
     float2 d = fragCoord - iPivot;
     float dist = max(length(d), 0.001);
     float scale = max(min(iResolution.x, iResolution.y), 1.0);
-    float innerEdge = smoothstep(iDialRadius - scale * 0.012, iDialRadius + scale * 0.030, dist);
-    float belowMask = 1.0 - smoothstep(0.0, scale * 0.085, fragCoord.y - iPivot.y);
+
+    // Stay strictly outside the black dial interior and above the bottom baseline.
+    float innerEdge = smoothstep(iDialRadius - scale * 0.010, iDialRadius + scale * 0.008, dist);
+    float belowMask = 1.0 - smoothstep(0.0, scale * 0.065, fragCoord.y - iPivot.y);
     float geomMask = innerEdge * belowMask;
     if (geomMask <= 0.001) {
         return half4(0.0);
     }
 
-    float2 uv = d / scale;
+    // Normalized height above the dial rim and angular progress along the half-dial (0 = left, 1 = right).
     float h = max(dist - iDialRadius, 0.0) / scale;
+    if (h > 0.88) {
+        return half4(0.0);
+    }
+
     float arcT = clamp(atan(-d.y, -d.x) / 3.14159265, 0.0, 1.0);
-    float played = (1.0 - smoothstep(iProgress - 0.06, iProgress + 0.09, arcT)) * smoothstep(0.0, 0.012, iProgress);
+    float hasProgress = smoothstep(0.0, 0.015, iProgress);
 
-    float dens = density(uv, h, iTime);
-    // Smoke thins out as it mixes with air.
-    float falloff = exp(-h * 2.4) * (1.0 - smoothstep(0.40, 0.78, h));
-    float thickness = dens * falloff * played * geomMask;
+    // Crisp-yet-natural cutoff at the red needle; as ribbons rise higher they gently drift inward/upward.
+    float needleDrift = sin(h * 4.5 - iTime * 0.55) * 0.018 * smoothstep(0.04, 0.45, h);
+    float playedMask = (1.0 - smoothstep(iProgress - 0.035 + needleDrift, iProgress + 0.025 + needleDrift, arcT)) * hasProgress;
+    // Slightly tighter mask for the bright rim core right at the dial edge.
+    float rimPlayedMask = (1.0 - smoothstep(iProgress - 0.012, iProgress + 0.008, arcT)) * hasProgress;
 
-    // Self-shadowing: light comes from the glowing rim, so smoke behind thick smoke is darker.
-    float2 toLight = -d / dist * 0.045;
-    float blocker = density(uv + toLight, max(h - 0.045, 0.0), iTime);
-    float light = exp(-blocker * 0.9);
+    if (playedMask <= 0.001 && rimPlayedMask <= 0.001) {
+        return half4(0.0);
+    }
 
-    // Vivid scattering: deep colour in shadow, cover colour in the body, a bright lift where light lands.
-    float3 sat = clamp(mix(float3(grey), tint, 1.55), 0.0, 1.0);
-    float3 deep = sat * sat * 0.42;
-    float3 col = mix(deep, sat * 1.12, smoothstep(0.08, 0.80, light));
-    col = mix(col, iColor3, smoothstep(0.55, 1.0, light) * exp(-h * 5.0) * 0.55);
-    // Fine filaments keep the body from looking flat.
-    float grain = fbm4(uv * 15.0 + vortex(uv * 5.0) * 0.5 + float2(0.0, iTime * 0.5));
-    col *= 0.76 + 0.50 * grain;
-    col += iColor3 * exp(-h * 16.0) * 0.30;
+    // Hybrid upward-sweeping coordinates so aurora rises gracefully from the played arc instead of poking out like grass.
+    float2 uv = d / scale;
+    float rise = max(-uv.y, 0.0);
+    float t = iTime * 0.36;
 
-    float alpha = (1.0 - exp(-thickness * 4.2)) * 0.95;
-    alpha = clamp(alpha + (hash21(fragCoord) - 0.5) / 170.0 * step(0.003, alpha), 0.0, 0.95);
-    return half4(clamp(col, 0.0, 1.0) * alpha, alpha);
+    // Macro S-curve flow that bends the volumetric veil gracefully upward.
+    float2 baseCoord = float2(
+        uv.x * 2.35 + sin(rise * 3.4 - t * 0.9) * 0.28,
+        rise * 2.15 - t * 0.62
+    );
+
+    // Two-scale divergence-free curl advection for broad volumetric swells and small organic curls.
+    float curlGrow = smoothstep(0.01, 0.34, h);
+    float2 macroCurl = curl2D(baseCoord * 1.15 + float2(t * 0.14, -t * 0.22));
+    float2 smallCurl = curl2D(baseCoord * 3.45 + macroCurl * 0.55 + float2(-t * 0.24, t * 0.18));
+    float2 microCurl = curl2D(baseCoord * 6.80 + smallCurl * 0.42 + float2(t * 0.32, -t * 0.26));
+
+    float2 warpedMain = baseCoord + macroCurl * (0.24 + 0.36 * curlGrow) + smallCurl * (0.06 + 0.13 * curlGrow);
+    float2 warpedFine = baseCoord * 1.55 + macroCurl * 0.42 + smallCurl * (0.16 + 0.22 * curlGrow) + microCurl * (0.04 + 0.09 * curlGrow);
+
+    // Localized vertical envelope: lush near the played arc, tapering cleanly before the album art.
+    float bodyEnvelope = exp(-h * 3.15) * (1.0 - smoothstep(0.36, 0.78, h));
+    float wispEnvelope = exp(-h * 2.45) * (1.0 - smoothstep(0.42, 0.84, h));
+
+    // Layer 1: Soft volumetric aurora cloud body (gives fullness and depth behind the ribbons).
+    float volNoise = fbm4(warpedMain * 1.05 + float2(0.0, -t * 0.28));
+    float volumeBody = smoothstep(0.20, 0.82, volNoise) * bodyEnvelope;
+
+    // Layer 2: Two overlapping folded silk aurora curtains (rich, luminous, wavy ribbons).
+    float curtainA = silkFold(warpedMain + float2(0.0, -t * 0.18), 3.2);
+    float curtainB = silkFold(rot2(warpedMain * 1.28) + float2(2.7, -t * 0.26), 4.1);
+    float ribbons = (curtainA * 0.68 + curtainB * 0.52) * wispEnvelope;
+
+    // Layer 3: Random small delicate curls & filigree tendrils branching organically off the ribbons.
+    float curlField = fbm3(warpedFine * 1.95 + float2(4.1, -t * 0.35));
+    float fineRidge = pow(max(1.0 - abs(curlField * 2.0 - 1.0), 0.0001), 4.0);
+    float curlMask = smoothstep(0.38, 0.78, fbm3(warpedMain * 1.7 + float2(9.2, 1.4)));
+    float smallCurls = fineRidge * curlMask * smoothstep(0.03, 0.18, h) * wispEnvelope;
+
+    // Layer 4: Luminous played-arc rim glow right along the dial edge.
+    float rimTight = exp(-h * 36.0) * rimPlayedMask;
+    float rimSoft = exp(-h * 11.5) * playedMask;
+
+    // Layer 5: Subtle twinkling stardust motes suspended inside the glowing aurora curls.
+    float2 sparkGrid = warpedFine * 19.0;
+    float2 sparkCell = floor(sparkGrid);
+    float2 sparkF = fract(sparkGrid) - 0.5;
+    float sparkRnd = hash21(sparkCell);
+    float sparkDot = smoothstep(0.24, 0.02, length(sparkF)) * step(0.84, sparkRnd);
+    float twinkle = 0.45 + 0.55 * sin(iTime * (2.5 + sparkRnd * 4.0) + sparkRnd * 24.0);
+    float sparkles = sparkDot * twinkle * smoothstep(0.18, 0.75, ribbons + smallCurls * 1.2) * wispEnvelope * playedMask;
+
+    // Combine cover-derived colors cleanly:
+    // deep secondary in outer mist -> vibrant primary in curtains -> bright highlight in hot folds & rim.
+    float3 deepCol = iColor2 * 0.78;
+    float3 midCol = mix(iColor2, iColor1, 0.72);
+    float3 brightCol = mix(iColor1, iColor3, 0.70);
+    float3 hotRimCol = mix(iColor3, float3(1.0, 0.98, 0.92), 0.42);
+
+    float3 col = float3(0.0);
+    col += deepCol * (volumeBody * 0.75);
+    col += midCol * (ribbons * 0.92 + volumeBody * 0.45);
+    col += brightCol * (pow(max(ribbons, 0.0001), 1.65) * 0.85 + smallCurls * 1.15);
+    col += iColor1 * (rimSoft * 0.65);
+    col += hotRimCol * (rimTight * 1.25 + sparkles * 1.10);
+
+    // Compute smooth alpha so the aurora glows richly over the dark background without washing it out.
+    float density = (volumeBody * 0.62 + ribbons * 0.88 + smallCurls * 0.72 + rimSoft * 0.52) * playedMask
+        + rimTight * 0.95
+        + sparkles * 0.65;
+    float alpha = (1.0 - exp(-density * 2.15)) * geomMask;
+    alpha = clamp(alpha + (hash21(fragCoord) - 0.5) / 180.0 * step(0.003, alpha), 0.0, 0.96);
+
+    // Tone-map gently so bright golden folds stay rich instead of clipping flat white.
+    float3 mapped = col / (1.0 + col * 0.42);
+    return half4(clamp(mapped, 0.0, 1.0) * alpha, alpha);
 }
 """
 
-private data class FallbackPuffSpec(
+private data class FallbackAuroraRibbon(
     val anchor: Float,
     val speed: Float,
     val phase: Float,
     val heightFactor: Float,
-    val widthFactor: Float,
+    val curlDir: Float,
+    val widthDp: Float,
     val useSecondary: Boolean,
 )
 
-private val FALLBACK_PUFFS = listOf(
-    FallbackPuffSpec(0.06f, 0.45f, 0.3f, 0.50f, 0.58f, false),
-    FallbackPuffSpec(0.18f, 0.38f, 1.5f, 0.64f, 0.62f, true),
-    FallbackPuffSpec(0.31f, 0.52f, 2.7f, 0.74f, 0.60f, false),
-    FallbackPuffSpec(0.45f, 0.41f, 4.1f, 0.80f, 0.64f, true),
-    FallbackPuffSpec(0.58f, 0.48f, 5.2f, 0.76f, 0.60f, false),
-    FallbackPuffSpec(0.72f, 0.39f, 1.9f, 0.66f, 0.58f, true),
-    FallbackPuffSpec(0.85f, 0.46f, 3.6f, 0.56f, 0.56f, false),
-    FallbackPuffSpec(0.94f, 0.42f, 4.8f, 0.48f, 0.52f, true),
+private val FALLBACK_AURORA_RIBBONS = listOf(
+    FallbackAuroraRibbon(0.08f, 0.55f, 0.4f, 0.34f, -1f, 34f, true),
+    FallbackAuroraRibbon(0.20f, 0.46f, 1.6f, 0.46f, 1f, 44f, false),
+    FallbackAuroraRibbon(0.34f, 0.52f, 2.8f, 0.54f, -1f, 48f, false),
+    FallbackAuroraRibbon(0.48f, 0.42f, 4.0f, 0.50f, 1f, 42f, true),
+    FallbackAuroraRibbon(0.62f, 0.49f, 5.1f, 0.44f, -1f, 38f, false),
+    FallbackAuroraRibbon(0.76f, 0.44f, 2.2f, 0.38f, 1f, 34f, true),
+    FallbackAuroraRibbon(0.90f, 0.50f, 3.7f, 0.30f, -1f, 30f, false),
 )
 
 /**
- * Full-screen hyper-realistic volumetric smoke billowing from under & around [ClockDial] in the
- * song thumbnail's extracted colors.
+ * Full-screen cover-colored volumetric aurora with organic curling wisps emanating strictly
+ * from the played portion of [ClockDial].
  */
 @Composable
-private fun DialSmokeBackdrop(
+private fun DialAuroraBackdrop(
     position: State<Long>,
     durationMs: Long,
     dialRadius: Dp,
@@ -2624,17 +2681,19 @@ private fun DialSmokeBackdrop(
     val reduce = LocalReduceMotion.current
     var clock by remember { mutableFloatStateOf(0f) }
     val dialMask = remember { Path() }
+    val ribbonPath = remember { Path() }
+    val curlPath = remember { Path() }
 
-    val smokeLayer = rememberGraphicsLayer()
-    val smokeShader = remember {
+    val auroraLayer = rememberGraphicsLayer()
+    val auroraShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(VOLUMETRIC_SMOKE_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(DIAL_AURORA_AGSL) }.getOrNull()
         } else {
             null
         }
     }
-    val smokeBrush = remember(smokeShader) {
-        smokeShader?.let { ShaderBrush(it) }
+    val auroraBrush = remember(auroraShader) {
+        auroraShader?.let { ShaderBrush(it) }
     }
 
     LaunchedEffect(running, reduce) {
@@ -2661,36 +2720,36 @@ private fun DialSmokeBackdrop(
         val p2 = palette.secondary
         val p3 = palette.highlight
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && smokeShader != null && smokeBrush != null) {
-            // Render volumetric smoke into a 0.5x offscreen GPU texture, then hardware-bilinear
-            // upscale to full screen for locked 120Hz frame pacing.
-            val renderScale = 0.35f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null && auroraBrush != null) {
+            // Render volumetric curling aurora into a 0.42x offscreen GPU texture, then hardware-bilinear
+            // upscale to full screen for crisp curls and locked 120Hz frame pacing.
+            val renderScale = 0.42f
             val lowW = (fullW * renderScale).roundToInt().coerceAtLeast(1)
             val lowH = (fullH * renderScale).roundToInt().coerceAtLeast(1)
             val sx = lowW.toFloat() / fullW
             val sy = lowH.toFloat() / fullH
 
-            smokeLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-            smokeLayer.record(size = IntSize(lowW, lowH)) {
-                smokeShader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())
-                smokeShader.setFloatUniform("iTime", clock)
-                smokeShader.setFloatUniform("iProgress", frac)
-                smokeShader.setFloatUniform("iPivot", pivot.x * sx, pivot.y * sy)
-                smokeShader.setFloatUniform("iDialRadius", safeRadius * sx)
-                smokeShader.setFloatUniform("iColor1", p1.red, p1.green, p1.blue)
-                smokeShader.setFloatUniform("iColor2", p2.red, p2.green, p2.blue)
-                smokeShader.setFloatUniform("iColor3", p3.red, p3.green, p3.blue)
-                drawRect(brush = smokeBrush, size = Size(lowW.toFloat(), lowH.toFloat()))
+            auroraLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            auroraLayer.record(size = IntSize(lowW, lowH)) {
+                auroraShader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())
+                auroraShader.setFloatUniform("iTime", clock)
+                auroraShader.setFloatUniform("iProgress", frac)
+                auroraShader.setFloatUniform("iPivot", pivot.x * sx, pivot.y * sy)
+                auroraShader.setFloatUniform("iDialRadius", safeRadius * sx)
+                auroraShader.setFloatUniform("iColor1", p1.red, p1.green, p1.blue)
+                auroraShader.setFloatUniform("iColor2", p2.red, p2.green, p2.blue)
+                auroraShader.setFloatUniform("iColor3", p3.red, p3.green, p3.blue)
+                drawRect(brush = auroraBrush, size = Size(lowW.toFloat(), lowH.toFloat()))
             }
             scale(
                 scaleX = fullW / lowW.toFloat(),
                 scaleY = fullH / lowH.toFloat(),
                 pivot = Offset.Zero,
             ) {
-                drawLayer(smokeLayer)
+                drawLayer(auroraLayer)
             }
         } else {
-            // Smooth layered multi-plume Canvas fallback for Android 12 and below
+            // Flowing curled-ribbon Canvas fallback for Android 12 and below
             dialMask.reset()
             dialMask.addOval(
                 Rect(
@@ -2701,35 +2760,92 @@ private fun DialSmokeBackdrop(
                 ),
             )
             clipPath(path = dialMask, clipOp = ClipOp.Difference) {
-                for (puff in FALLBACK_PUFFS) {
-                    val played = ((frac - (puff.anchor - 0.06f)) / 0.12f).coerceIn(0f, 1f)
+                val sweepDeg = 180f * frac
+                val arcTopLeft = Offset(pivot.x - safeRadius, pivot.y - safeRadius)
+                val arcSize = Size(safeRadius * 2f, safeRadius * 2f)
+
+                // Luminous played-arc rim glow
+                drawArc(
+                    color = p1.copy(alpha = 0.48f),
+                    startAngle = 180f,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Round),
+                    blendMode = BlendMode.Screen,
+                )
+                drawArc(
+                    color = p3.copy(alpha = 0.85f),
+                    startAngle = 180f,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
+                    blendMode = BlendMode.Screen,
+                )
+
+                // Volumetric rising aurora ribbons with small organic curls along the played arc
+                for (ribbon in FALLBACK_AURORA_RIBBONS) {
+                    val played = ((frac - (ribbon.anchor - 0.05f)) / 0.10f).coerceIn(0f, 1f)
                     if (played <= 0.004f) continue
-                    val strength = played
-                    val ang = PI.toFloat() * (1f - puff.anchor)
-                    val bx = pivot.x + cos(ang) * (safeRadius + 5.dp.toPx())
-                    val by = pivot.y - sin(ang) * (safeRadius + 5.dp.toPx())
-                    val driftX = sin(clock * puff.speed + puff.phase) * 34.dp.toPx()
-                    val rise = ((clock * puff.speed * 0.24f + puff.phase) % 1f)
-                    val puffRadius = (fullH * puff.heightFactor * 0.22f).coerceAtLeast(1f)
-                    val center = Offset(bx + driftX, by - puffRadius * (0.42f + rise * 0.58f))
-                    val mainCol = if (puff.useSecondary) p2 else p1
-                    val peak = (0.24f * strength * (1f - rise * 0.48f)).coerceIn(0f, 0.34f)
-                    scale(scaleX = puff.widthFactor, scaleY = 1.42f, pivot = center) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    p3.copy(alpha = peak * 0.72f),
-                                    mainCol.copy(alpha = peak),
-                                    p2.copy(alpha = peak * 0.35f),
-                                    Color.Transparent,
-                                ),
-                                center = center,
-                                radius = puffRadius,
-                            ),
-                            radius = puffRadius,
-                            center = center,
-                        )
-                    }
+
+                    val ang = PI.toFloat() * (1f - ribbon.anchor)
+                    val bx = pivot.x + cos(ang) * (safeRadius + 2.dp.toPx())
+                    val by = pivot.y - sin(ang) * (safeRadius + 2.dp.toPx())
+                    val reach = fullH * ribbon.heightFactor * 0.44f
+                    val sway1 = sin(clock * ribbon.speed + ribbon.phase) * 28.dp.toPx()
+                    val sway2 = cos(clock * ribbon.speed * 0.8f + ribbon.phase) * 34.dp.toPx()
+                    val mainCol = if (ribbon.useSecondary) p2 else p1
+
+                    ribbonPath.reset()
+                    ribbonPath.moveTo(bx, by)
+                    ribbonPath.cubicTo(
+                        bx + sway1 + ribbon.curlDir * 18.dp.toPx(),
+                        by - reach * 0.36f,
+                        bx + sway2 - ribbon.curlDir * 24.dp.toPx(),
+                        by - reach * 0.72f,
+                        bx + sway1 * 0.7f + ribbon.curlDir * 14.dp.toPx(),
+                        by - reach,
+                    )
+
+                    val ribbonBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            mainCol.copy(alpha = 0.26f * played),
+                            p3.copy(alpha = 0.42f * played),
+                        ),
+                        startY = by - reach,
+                        endY = by,
+                    )
+                    drawPath(
+                        path = ribbonPath,
+                        brush = ribbonBrush,
+                        style = Stroke(width = ribbon.widthDp.dp.toPx(), cap = StrokeCap.Round),
+                        blendMode = BlendMode.Screen,
+                    )
+
+                    // Delicate small spiral curl branching off the ribbon
+                    val cx = bx + sway1 * 0.8f + ribbon.curlDir * 16.dp.toPx()
+                    val cy = by - reach * 0.56f
+                    val curlR = 14.dp.toPx()
+                    curlPath.reset()
+                    curlPath.moveTo(cx, cy)
+                    curlPath.cubicTo(
+                        cx + ribbon.curlDir * curlR * 1.4f,
+                        cy - curlR * 0.9f,
+                        cx + ribbon.curlDir * curlR * 0.6f,
+                        cy - curlR * 2.1f,
+                        cx - ribbon.curlDir * curlR * 0.4f,
+                        cy - curlR * 1.3f,
+                    )
+                    drawPath(
+                        path = curlPath,
+                        color = p3.copy(alpha = 0.36f * played),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                        blendMode = BlendMode.Screen,
+                    )
                 }
             }
         }
