@@ -267,11 +267,13 @@ fun NowPlaying(
             derivedStateOf { richColour(smokePalette.highlight, 0.58f) },
         )
     }
-    // Marvel Ten Rings song-change VFX: fires when the track changes while Now Playing is visible.
+    // Marvel Ten Rings song-change VFX: single draw-phase timeline driving background, thumbnail,
+    // and foreground 3D rings in lockstep with zero per-frame recompositions.
     val reduceMotion = LocalReduceMotion.current
     var tenRingsTrigger by remember { mutableIntStateOf(0) }
     var tenRingsActive by remember { mutableStateOf(false) }
     var tenRingsDirection by remember { mutableIntStateOf(1) }
+    val tenRingsProgress = remember { mutableFloatStateOf(0f) }
     var lastRingTrackId by remember { mutableStateOf(track.id.value) }
     var lastRingIndex by remember { mutableIntStateOf(state.index) }
     LaunchedEffect(track.id.value) {
@@ -284,6 +286,25 @@ fun NowPlaying(
                 tenRingsActive = true
             }
         }
+    }
+    LaunchedEffect(tenRingsTrigger) {
+        if (tenRingsTrigger == 0) return@LaunchedEffect
+        tenRingsProgress.floatValue = 0f
+        var impactFired = false
+        val startNs = withFrameNanos { it }
+        while (true) {
+            val nowNs = withFrameNanos { it }
+            val elapsedSec = (nowNs - startNs) / 1_000_000_000f
+            val p = (elapsedSec / TenRingsDurationSec).coerceIn(0f, 1f)
+            tenRingsProgress.floatValue = p
+            if (!impactFired && p >= TenRingsImpactT) {
+                impactFired = true
+                haptics.strong()
+            }
+            if (p >= 1f) break
+        }
+        tenRingsProgress.floatValue = 0f
+        tenRingsActive = false
     }
     // A video plays without lyrics: its sound runs to its own clock (an intro, a scene, a longer cut),
     // so words timed to the song drift from it, and a video's title finds other songs' words. Nothing
@@ -424,7 +445,7 @@ fun NowPlaying(
                         smokeShow.snapTo(0f)
                     }
                     if (smokeShow.value < 1f) {
-                        kotlinx.coroutines.delay(1500)
+                        kotlinx.coroutines.delay(2200)
                         smokeShow.animateTo(1f, tween(700))
                     }
                 }
@@ -437,6 +458,17 @@ fun NowPlaying(
                     running = shown && state.isPlaying && !still && !lyricsUp,
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * smokeShow.value },
                 )
+                // Reactive atmospheric background surge + inward/outward particle field during Ten Rings VFX.
+                if (tenRingsActive && !reduceMotion) {
+                    TenRingsBackgroundReaction(
+                        progress = { tenRingsProgress.floatValue },
+                        direction = tenRingsDirection,
+                        centerX = printSpot.x + printSpot.w / 2,
+                        centerY = printSpot.y + printSpot.h / 2,
+                        palette = dialColours,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) },
+                    )
+                }
                 Column(
                     Modifier.at(stage.heading).bloom(window, player),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -483,13 +515,22 @@ fun NowPlaying(
                         .then(
                             if (window != null) Modifier.drawWithContent {
                                 printDrawing.record { this@drawWithContent.drawContent() }
-                            } else Modifier,
+                            } else Modifier.tenRingsCoverReaction(
+                                progress = { tenRingsProgress.floatValue },
+                                direction = tenRingsDirection,
+                                palette = dialColours,
+                            ),
                         ),
                 )
                 if (window != null) {
                     Spacer(
                         Modifier
                             .at(printSpot)
+                            .tenRingsCoverReaction(
+                                progress = { tenRingsProgress.floatValue },
+                                direction = tenRingsDirection,
+                                palette = dialColours,
+                            )
                             .drawBehind {
                                 if (!printFlying()) drawLayer(printDrawing)
                             },
@@ -671,13 +712,11 @@ fun NowPlaying(
                     // Ten Rings VFX overlay: only composed while animating (0% idle GPU/CPU).
                     if (tenRingsActive && !reduceMotion) {
                         TenRingsTransitionOverlay(
-                            trigger = tenRingsTrigger,
+                            progress = { tenRingsProgress.floatValue },
                             direction = tenRingsDirection,
                             centerX = printSpot.x + printSpot.w / 2,
                             centerY = printSpot.y + printSpot.h / 2,
                             palette = dialColours,
-                            onImpact = { haptics.strong() },
-                            onFinished = { tenRingsActive = false },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -2484,83 +2523,67 @@ float2 curlFlow(float2 p, float t) {
     return float2(n1 - 0.5, n2 - 0.5) * 2.0;
 }
 
+// Divergence-free swirl (curl of a noise potential): eddies roll the smoke without bunching it into blobs.
+float2 vortex(float2 p) {
+    float e = 0.12;
+    float n = fbm4(p);
+    float dx = fbm4(p + float2(e, 0.0)) - n;
+    float dy = fbm4(p + float2(0.0, e)) - n;
+    return float2(dy, -dx) / e;
+}
+
+// Smoke density at height h above the rim.
+float density(float2 uv, float h, float t) {
+    // Buoyancy: parcels speed up as they rise (sqrt height), and the plume widens as it entrains air.
+    float2 p = float2(uv.x * 4.2 / (1.0 + 1.8 * h), sqrt(h + 0.03) * 3.4 - t * 0.34);
+    // Laminar off the rim, turbulent higher up.
+    float turb = smoothstep(0.0, 0.24, h);
+    p += vortex(p * 0.75 + float2(0.0, -t * 0.08)) * (0.08 + 0.30 * turb);
+    p += vortex(p * 1.9 + float2(7.3, -t * 0.16)) * (0.02 + 0.08 * turb);
+    float body = fbm5(p * 1.15);
+    float fine = fbm4(p * 3.6 + float2(3.1, -t * 0.12));
+    return smoothstep(0.14, 0.86, body + (fine - 0.5) * 0.45);
+}
+
 half4 main(float2 fragCoord) {
     float2 d = fragCoord - iPivot;
     float dist = max(length(d), 0.001);
     float scale = max(min(iResolution.x, iResolution.y), 1.0);
-
-    // Keep the inside of the dial glass clean while allowing a soft realistic spill right at & under the rim
-    float innerEdge = smoothstep(iDialRadius - scale * 0.014, iDialRadius + scale * 0.010, dist);
-    // Feather gracefully below the pivot baseline instead of a hard razor cutoff
+    float innerEdge = smoothstep(iDialRadius - scale * 0.012, iDialRadius + scale * 0.030, dist);
     float belowMask = 1.0 - smoothstep(0.0, scale * 0.085, fragCoord.y - iPivot.y);
     float geomMask = innerEdge * belowMask;
     if (geomMask <= 0.001) {
         return half4(0.0);
     }
 
-    float2 radialDir = d / dist;
-    float outDist = max(dist - iDialRadius, 0.0);
-    float h = outDist / scale;
     float2 uv = d / scale;
+    float h = max(dist - iDialRadius, 0.0) / scale;
     float arcT = clamp(atan(-d.y, -d.x) / 3.14159265, 0.0, 1.0);
+    float played = (1.0 - smoothstep(iProgress - 0.06, iProgress + 0.09, arcT)) * smoothstep(0.0, 0.012, iProgress);
 
-    // Buoyancy rises upward and flares gently outward around the domed dial housing
-    float2 advect = float2(0.0, iTime * 0.115) - radialDir * (iTime * 0.055);
-    float2 pBase = uv * 2.05 + advect;
+    float dens = density(uv, h, iTime);
+    // Smoke thins out as it mixes with air.
+    float falloff = exp(-h * 2.4) * (1.0 - smoothstep(0.40, 0.78, h));
+    float thickness = dens * falloff * played * geomMask;
 
-    // Stage 1 + Stage 2 double domain warp for authentic rolling smoke eddies & wispy filaments
-    float2 q = curlFlow(pBase, iTime);
-    float2 r = curlFlow(pBase * 1.45 + 1.15 * q + float2(2.7, -4.1), iTime * 1.25);
+    // Self-shadowing: light comes from the glowing rim, so smoke behind thick smoke is darker.
+    float2 toLight = -d / dist * 0.045;
+    float blocker = density(uv + toLight, max(h - 0.045, 0.0), iTime);
+    float light = exp(-blocker * 0.9);
 
-    // Dense rolling core volume
-    float fCore = fbm5(pBase * 1.25 + 1.18 * q + 0.65 * r);
-    // Fine high-frequency silk tendrils & curling smoke edges
-    float fWispRaw = fbm4(pBase * 2.75 + 1.65 * r - float2(0.0, iTime * 0.16));
-    float fWisp = 1.0 - abs(fWispRaw * 2.0 - 1.0);
-    fWisp = pow(max(fWisp, 0.0001), 2.2);
+    // Vivid scattering: deep colour in shadow, cover colour in the body, a bright lift where light lands.
+    float3 sat = clamp(mix(float3(grey), tint, 1.55), 0.0, 1.0);
+    float3 deep = sat * sat * 0.42;
+    float3 col = mix(deep, sat * 1.12, smoothstep(0.08, 0.80, light));
+    col = mix(col, iColor3, smoothstep(0.55, 1.0, light) * exp(-h * 5.0) * 0.55);
+    // Fine filaments keep the body from looking flat.
+    float grain = fbm4(uv * 15.0 + vortex(uv * 5.0) * 0.5 + float2(0.0, iTime * 0.5));
+    col *= 0.76 + 0.50 * grain;
+    col += iColor3 * exp(-h * 16.0) * 0.30;
 
-    float coreDensity = smoothstep(0.19, 0.74, fCore);
-    float wispDensity = smoothstep(0.18, 0.88, fWisp) * (0.45 + 0.55 * coreDensity);
-    float totalDensity = clamp(coreDensity * 0.78 + wispDensity * 0.42, 0.0, 1.0);
-
-    // Volumetric Beer-Lambert self-shadowing: sample optical thickness toward the bright dial rim
-    float2 lightStep = radialDir * 0.11;
-    float fCloser = fbm4((pBase - lightStep) * 1.25 + 1.18 * q + 0.65 * r);
-    float opticalShadow = clamp((fCloser - fCore) * 3.8, -0.5, 1.0);
-    float transmittance = exp(-max(opticalShadow, 0.0) * 2.3);
-    // Silver-lining forward scatter along thin billow crests facing the rim
-    float scatterCrest = clamp((fCore - fCloser) * 3.2 + 0.35, 0.0, 1.0) * (0.4 + 0.6 * wispDensity);
-
-    // Strictly follow the played arc of the dial: full billowing volume up to the playhead, zero on unplayed side
-    float playedBoost = (1.0 - smoothstep(iProgress - 0.035, iProgress + 0.065, arcT)) * smoothstep(0.0, 0.012, iProgress);
-    float arcWeight = playedBoost;
-    float tipSoftness = smoothstep(0.0, 0.05, arcT) * 0.30 + 0.70;
-
-    // Height dissipation: thick & velvety near the rim, curling into gossamer wisps higher up
-    float mainPlume = exp(-h * 3.1) * (1.0 - smoothstep(0.44, 0.76, h));
-    float highTendrils = exp(-h * 2.0) * (1.0 - smoothstep(0.50, 0.84, h)) * wispDensity * 0.55;
-    // Tight backlit glowing cushion right under the metal dial rim
-    float rimGlow = exp(-outDist / max(scale * 0.026, 3.0));
-
-    float smokeMass = (mainPlume * (0.24 + 1.12 * totalDensity) + highTendrils);
-    float alpha = clamp((smokeMass * 1.02 + rimGlow * 0.44) * arcWeight * tipSoftness * geomMask, 0.0, 0.94);
-
-    // Thumbnail-driven volumetric color grading:
-    // deep cool/secondary shadows in dense undersides, vibrant primary body, luminous highlight rims
-    float colorMix = smoothstep(-0.55, 0.55, q.x * 0.7 + r.y * 0.5);
-    float3 shadowTint = iColor2 * 0.52;
-    float3 bodyCol = mix(iColor1, iColor2, colorMix);
-    float3 litCol = mix(shadowTint, bodyCol, clamp(0.28 + 0.72 * transmittance, 0.0, 1.0));
-
-    // Subsurface forward-scattering highlight on thin smoke curls & near the rim
-    float rimLight = clamp(rimGlow * 0.78 + pow(max(scatterCrest, 0.0001), 2.1) * 0.48, 0.0, 1.0);
-    litCol = mix(litCol, iColor3, rimLight);
-    // Warm incandescent micro-lift right at the rim contact line
-    litCol += iColor3 * rimGlow * playedBoost * 0.18;
-
-    // Subtle per-pixel dithering eliminates OLED gradient banding
-    alpha = clamp(alpha + (hash21(fragCoord + fract(iTime) * 19.0) - 0.5) / 170.0 * step(0.003, alpha), 0.0, 0.94);
-    return half4(clamp(litCol, 0.0, 1.0) * alpha, alpha);
+    float alpha = (1.0 - exp(-thickness * 4.2)) * 0.95;
+    alpha = clamp(alpha + (hash21(fragCoord) - 0.5) / 170.0 * step(0.003, alpha), 0.0, 0.95);
+    return half4(clamp(col, 0.0, 1.0) * alpha, alpha);
 }
 """
 
@@ -2641,7 +2664,7 @@ private fun DialSmokeBackdrop(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && smokeShader != null && smokeBrush != null) {
             // Render volumetric smoke into a 0.5x offscreen GPU texture, then hardware-bilinear
             // upscale to full screen for locked 120Hz frame pacing.
-            val renderScale = 0.5f
+            val renderScale = 0.35f
             val lowW = (fullW * renderScale).roundToInt().coerceAtLeast(1)
             val lowH = (fullH * renderScale).roundToInt().coerceAtLeast(1)
             val sx = lowW.toFloat() / fullW
@@ -2687,10 +2710,10 @@ private fun DialSmokeBackdrop(
                     val by = pivot.y - sin(ang) * (safeRadius + 5.dp.toPx())
                     val driftX = sin(clock * puff.speed + puff.phase) * 34.dp.toPx()
                     val rise = ((clock * puff.speed * 0.24f + puff.phase) % 1f)
-                    val puffRadius = (fullH * puff.heightFactor * 0.30f).coerceAtLeast(1f)
+                    val puffRadius = (fullH * puff.heightFactor * 0.22f).coerceAtLeast(1f)
                     val center = Offset(bx + driftX, by - puffRadius * (0.42f + rise * 0.58f))
                     val mainCol = if (puff.useSecondary) p2 else p1
-                    val peak = (0.32f * strength * (1f - rise * 0.48f)).coerceIn(0f, 0.44f)
+                    val peak = (0.24f * strength * (1f - rise * 0.48f)).coerceIn(0f, 0.34f)
                     scale(scaleX = puff.widthFactor, scaleY = 1.42f, pivot = center) {
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -2898,19 +2921,21 @@ private fun BottomGlyphLighting(
     }
 }
 // ---------------------------------------------------------------------------
-// Marvel Ten Rings Song-Change VFX
-// - Physics-driven 10-direction orbital & gravitational collapse (0.00 -> 0.48)
-// - Elastic impact compression, spring recoil, screen micro-shake & 96 ballistic sparks
-// - Multi-light anisotropic forged-metal reflections & carved glowing Shang-Chi runes
-// - Vibrant thumbnail-matched optical bloom & anamorphic lens flare
-// - Supercharged 3D ring camera-rush flyby & natural dissipation (0.48 -> 1.00)
-// - Zero allocations per frame & 0% idle GPU/CPU when not animating
+// Marvel Ten Rings Song-Change VFX (Cinematic Pace + Thumbnail & Background Reaction + Rich Particles)
+// - Slow, weighty Marvel pacing (2.45s total: 1.18s collapse -> 1.27s impact & 3D flyby)
+// - Thumbnail reacts in draw phase: gravitational pull, 3D tilt, elastic impact recoil & rim sheen
+// - Background reacts in draw phase: energy vortex, atmospheric color surge & 72+56 ambient particles
+// - Foreground: 10 forged reflective 3D rings + 40 swirl motes + 140 ballistic sparks + 48 embers
+// - Zero per-frame recompositions, zero per-frame allocations & 0% idle GPU/CPU
 // ---------------------------------------------------------------------------
 
 private const val TenRingsCount = 10
 private const val TenRingsImpactT = 0.48f
-private const val TenRingsDurationSec = 1.38f
-private const val TenRingsSparkCount = 96
+private const val TenRingsDurationSec = 2.45f
+private const val TenRingsSparkCount = 140
+private const val TenRingsInwardParticleCount = 72
+private const val TenRingsEmberCount = 56
+private const val TenRingsForegroundEmberCount = 48
 
 private class RingPhysicsSeed(
     val launchAngle: Float,
@@ -2941,6 +2966,30 @@ private class SparkSeed(
     val twinklePhase: Float,
 )
 
+private class InwardParticleSeed(
+    val angle: Float,
+    val startDistFactor: Float,
+    val swirlRate: Float,
+    val delayFrac: Float,
+    val sizePx: Float,
+    val streakScale: Float,
+    val useSecondary: Boolean,
+    val twinklePhase: Float,
+)
+
+private class FloatingEmberSeed(
+    val angle: Float,
+    val radialSpeed: Float,
+    val swirlSpeed: Float,
+    val riseSpeed: Float,
+    val wobbleAmp: Float,
+    val wobbleFreq: Float,
+    val sizePx: Float,
+    val lifeEnd: Float,
+    val useSecondary: Boolean,
+    val twinklePhase: Float,
+)
+
 private data class VibrantRingPalette(
     val primary: Color,
     val secondary: Color,
@@ -2957,7 +3006,6 @@ private fun buildVibrantRingPalette(palette: AnimatedSmokePalette): VibrantRingP
     val (hp, sp, vp) = rgbToHsv(p.red, p.green, p.blue)
     val (hs, ss, vs) = rgbToHsv(s.red, s.green, s.blue)
 
-    // Monochrome covers get a razor-crisp celestial platinum-cyan sheen; colored covers get supercharged vibrancy.
     val vibrantPrimary = if (sp < 0.14f) {
         Color(0xFF8BE4FF)
     } else {
@@ -3006,22 +3054,307 @@ private fun ringSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
+/**
+ * Draw-phase reactive transform + luminous energy rim on the album thumbnail:
+ * - Phase 1 (0.00 -> 0.48): gravitational compression (1.0 -> 0.905), subtle 3D orbital tilt, charging rim glow.
+ * - Impact (0.48): elastic spring recoil punch (0.905 -> 1.075 -> damped settle), directional micro-shake, bright rim flash.
+ * - Phase 2 (0.48 -> 1.00): smooth harmonic settle with a lingering cover-colored sheen.
+ * Reads [progress] strictly in graphicsLayer / drawWithContent so it triggers 0 recompositions.
+ */
+private fun Modifier.tenRingsCoverReaction(
+    progress: () -> Float,
+    direction: Int,
+    palette: AnimatedSmokePalette,
+): Modifier = this
+    .graphicsLayer {
+        val p = progress()
+        if (p <= 0.001f || p >= 0.999f) return@graphicsLayer
+
+        val dirSign = if (direction >= 0) 1f else -1f
+        cameraDistance = 14f * density
+
+        if (p < TenRingsImpactT) {
+            // Gravitational inward pull & 3D tension wobble as the 10 rings close in.
+            val t = (p / TenRingsImpactT).coerceIn(0f, 1f)
+            val pull = t.pow(2.1f)
+            val s = 1f - 0.095f * pull
+            scaleX = s
+            scaleY = s
+            rotationX = sin(t * PI.toFloat() * 1.5f) * 4.5f * pull
+            rotationY = cos(t * PI.toFloat() * 1.3f) * 5.2f * pull * dirSign
+            rotationZ = -1.8f * pull * dirSign
+        } else {
+            // Elastic shockwave rebound + kinetic micro-shake settling smoothly back to rest.
+            val postT = ((p - TenRingsImpactT) / (1f - TenRingsImpactT)).coerceIn(0f, 1f)
+            val dampedSpring = exp(-postT * 5.6f) * sin(postT * PI.toFloat() * 3.4f)
+            val punchScale = 1f + 0.082f * dampedSpring
+            scaleX = punchScale
+            scaleY = punchScale
+
+            val shakeDecay = exp(-postT * 8.5f)
+            val shakePx = 5.5.dp.toPx() * shakeDecay
+            translationX = sin(postT * 52f) * shakePx * dirSign
+            translationY = cos(postT * 44f) * shakePx * 0.75f
+
+            val tiltDecay = exp(-postT * 6.2f)
+            rotationX = -5.5f * tiltDecay * cos(postT * 14f)
+            rotationY = 6.0f * tiltDecay * sin(postT * 12f) * dirSign
+        }
+    }
+    .drawWithContent {
+        drawContent()
+        val p = progress()
+        if (p <= 0.001f || p >= 0.999f) return@drawWithContent
+
+        val vp = buildVibrantRingPalette(palette)
+        val cornerPx = PrintCorner.toPx()
+
+        if (p < TenRingsImpactT) {
+            val t = (p / TenRingsImpactT).coerceIn(0f, 1f)
+            val charge = t.pow(2.4f)
+            if (charge > 0.02f) {
+                // Charging luminous border around the album art
+                drawRoundRect(
+                    color = vp.primary.copy(alpha = 0.55f * charge),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = (2.2.dp.toPx() + 3.2.dp.toPx() * charge)),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+        } else {
+            val postT = ((p - TenRingsImpactT) / (1f - TenRingsImpactT)).coerceIn(0f, 1f)
+            val flash = exp(-postT * 5.2f)
+            if (flash > 0.01f) {
+                // Soft inner energy wash across the cover at impact
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.34f * flash),
+                            vp.primary.copy(alpha = 0.24f * flash),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.maxDimension * 0.85f,
+                    ),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    blendMode = BlendMode.Plus,
+                )
+                // Bright electric border ring fading out
+                drawRoundRect(
+                    color = vp.hotCore.copy(alpha = 0.88f * flash),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = (3.8.dp.toPx() * flash).coerceAtLeast(1f)),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+        }
+    }
+
+/**
+ * Full-screen reactive background layer drawn behind the album cover during the Ten Rings transition:
+ * - Phase 1: gravitational energy vortex glow + 72 inward-spiraling stardust/energy motes.
+ * - Impact & Phase 2: full-screen atmospheric color surge wave, expanding halo ripple, and 56 drifting embers.
+ */
 @Composable
-private fun TenRingsTransitionOverlay(
-    trigger: Int,
+private fun TenRingsBackgroundReaction(
+    progress: () -> Float,
     direction: Int,
     centerX: Dp,
     centerY: Dp,
     palette: AnimatedSmokePalette,
-    onImpact: () -> Unit,
-    onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val latestImpact by rememberUpdatedState(onImpact)
-    val latestFinished by rememberUpdatedState(onFinished)
+    val inwardSeeds = remember {
+        val rng = Random(72_2026)
+        List(TenRingsInwardParticleCount) { i ->
+            InwardParticleSeed(
+                angle = (i.toFloat() / TenRingsInwardParticleCount) * PI.toFloat() * 2f + (rng.nextFloat() - 0.5f) * 0.25f,
+                startDistFactor = 0.58f + rng.nextFloat() * 0.55f,
+                swirlRate = 0.85f + rng.nextFloat() * 1.45f,
+                delayFrac = rng.nextFloat() * 0.26f,
+                sizePx = 1.4f + rng.nextFloat() * 2.8f,
+                streakScale = 0.55f + rng.nextFloat() * 1.25f,
+                useSecondary = i % 3 == 0,
+                twinklePhase = rng.nextFloat() * PI.toFloat() * 2f,
+            )
+        }
+    }
 
-    var progress by remember { mutableFloatStateOf(0f) }
+    val emberSeeds = remember {
+        val rng = Random(56_2026)
+        List(TenRingsEmberCount) { i ->
+            FloatingEmberSeed(
+                angle = (i.toFloat() / TenRingsEmberCount) * PI.toFloat() * 2f + (rng.nextFloat() - 0.5f) * 0.35f,
+                radialSpeed = 0.22f + rng.nextFloat() * 0.68f,
+                swirlSpeed = (rng.nextFloat() - 0.5f) * 1.15f,
+                riseSpeed = 0.08f + rng.nextFloat() * 0.26f,
+                wobbleAmp = 8f + rng.nextFloat() * 22f,
+                wobbleFreq = 4f + rng.nextFloat() * 7f,
+                sizePx = 1.6f + rng.nextFloat() * 3.0f,
+                lifeEnd = 0.65f + rng.nextFloat() * 0.35f,
+                useSecondary = i % 2 == 0,
+                twinklePhase = rng.nextFloat() * PI.toFloat() * 2f,
+            )
+        }
+    }
 
+    Canvas(modifier) {
+        val p = progress()
+        if (p <= 0.001f || p >= 0.999f || size.width <= 1f || size.height <= 1f) return@Canvas
+
+        val vp = buildVibrantRingPalette(palette)
+        val origin = Offset(centerX.toPx(), centerY.toPx())
+        val maxSpan = hypot(size.width, size.height) * 0.72f
+        val minDim = min(size.width, size.height)
+        val dirSign = if (direction >= 0) 1f else -1f
+
+        if (p < TenRingsImpactT + 0.04f) {
+            val rawT = (p / TenRingsImpactT).coerceIn(0f, 1f)
+            val fadeInOut = if (p > TenRingsImpactT) {
+                (1f - (p - TenRingsImpactT) / 0.04f).coerceIn(0f, 1f)
+            } else {
+                ringSmoothstep(0f, 0.18f, rawT)
+            }
+
+            // 1. Deep gravitational background aura breathing behind the cover
+            val auraIntensity = rawT.pow(1.65f) * fadeInOut
+            val auraR = (minDim * (0.45f + 0.42f * rawT)).coerceAtLeast(2f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        vp.primary.copy(alpha = 0.38f * auraIntensity),
+                        vp.secondary.copy(alpha = 0.22f * auraIntensity),
+                        Color.Transparent,
+                    ),
+                    center = origin,
+                    radius = auraR,
+                ),
+                radius = auraR,
+                center = origin,
+                blendMode = BlendMode.Plus,
+            )
+
+            // 2. 72 Inward-spiraling energy motes & stardust streaks pulled into the center
+            for (i in inwardSeeds.indices) {
+                val s = inwardSeeds[i]
+                val localT = ((rawT - s.delayFrac) / (1f - s.delayFrac)).coerceIn(0f, 1f)
+                if (localT <= 0.005f) continue
+
+                val collapse = localT.pow(1.9f)
+                val dist = maxSpan * s.startDistFactor * (1f - collapse)
+                val theta = s.angle + dirSign * s.swirlRate * (localT * 1.1f + collapse * 1.4f)
+                val hx = origin.x + cos(theta) * dist
+                val hy = origin.y + sin(theta) * dist
+
+                val lagT = (localT - 0.045f * s.streakScale).coerceAtLeast(0f)
+                val lagCollapse = lagT.pow(1.9f)
+                val lagDist = maxSpan * s.startDistFactor * (1f - lagCollapse)
+                val lagTheta = s.angle + dirSign * s.swirlRate * (lagT * 1.1f + lagCollapse * 1.4f)
+                val tx = origin.x + cos(lagTheta) * lagDist
+                val ty = origin.y + sin(lagTheta) * lagDist
+
+                val twinkle = 0.55f + 0.45f * sin(rawT * 14f + s.twinklePhase)
+                val alpha = (ringSmoothstep(0f, 0.16f, localT) * (1f - ringSmoothstep(0.88f, 1f, localT)) * fadeInOut * twinkle).coerceIn(0f, 1f)
+                if (alpha <= 0.01f) continue
+
+                val col = if (s.useSecondary) vp.secondary else vp.primary
+                drawLine(
+                    color = col.copy(alpha = alpha * 0.62f),
+                    start = Offset(tx, ty),
+                    end = Offset(hx, hy),
+                    strokeWidth = s.sizePx * 1.65f,
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Plus,
+                )
+                drawCircle(
+                    color = vp.hotCore.copy(alpha = alpha * 0.85f),
+                    radius = s.sizePx * 0.65f,
+                    center = Offset(hx, hy),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+        }
+
+        if (p >= TenRingsImpactT) {
+            val postT = ((p - TenRingsImpactT) / (1f - TenRingsImpactT)).coerceIn(0f, 1f)
+
+            // 1. Full-screen vibrant atmospheric color surge behind the cover
+            val surgeFade = (1f - ringSmoothstep(0.08f, 0.96f, postT)).pow(1.45f)
+            if (surgeFade > 0.01f) {
+                val surgeR = (minDim * 0.35f + maxSpan * 1.35f * (1f - (1f - postT).pow(2.4f))).coerceAtLeast(2f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            vp.hotCore.copy(alpha = 0.30f * surgeFade),
+                            vp.primary.copy(alpha = 0.44f * surgeFade),
+                            vp.secondary.copy(alpha = 0.24f * surgeFade),
+                            Color.Transparent,
+                        ),
+                        center = origin,
+                        radius = surgeR,
+                    ),
+                    radius = surgeR,
+                    center = origin,
+                    blendMode = BlendMode.Plus,
+                )
+            }
+
+            // 2. Soft atmospheric background ripple ring
+            if (postT < 0.78f) {
+                val rt = postT / 0.78f
+                val rippleR = minDim * 0.16f + maxSpan * 1.12f * (1f - (1f - rt).pow(2.6f))
+                val rippleAlpha = (1f - rt).pow(1.8f) * 0.38f
+                drawCircle(
+                    color = vp.primary.copy(alpha = rippleAlpha),
+                    radius = rippleR,
+                    center = origin,
+                    style = Stroke(width = (34.dp.toPx() * (1f - 0.65f * rt)).coerceAtLeast(2f)),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+
+            // 3. 56 Floating post-impact background embers swirling outward & rising gracefully
+            for (i in emberSeeds.indices) {
+                val e = emberSeeds[i]
+                if (postT >= e.lifeEnd) continue
+                val et = (postT / e.lifeEnd).coerceIn(0f, 1f)
+                val spread = 1f - exp(-et * 3.1f)
+                val dist = maxSpan * e.radialSpeed * spread
+                val ang = e.angle + e.swirlSpeed * et
+                val ex = origin.x + cos(ang) * dist + sin(et * e.wobbleFreq + e.twinklePhase) * e.wobbleAmp
+                val ey = origin.y + sin(ang) * dist - size.height * e.riseSpeed * et
+
+                val twinkle = 0.50f + 0.50f * sin(et * 16f + e.twinklePhase)
+                val alpha = (ringSmoothstep(0f, 0.10f, et) * (1f - ringSmoothstep(0.45f, 1f, et)) * twinkle).coerceIn(0f, 1f)
+                if (alpha <= 0.01f) continue
+
+                val col = if (e.useSecondary) vp.secondary else vp.primary
+                drawCircle(
+                    color = col.copy(alpha = alpha * 0.52f),
+                    radius = e.sizePx * 2.1f,
+                    center = Offset(ex, ey),
+                    blendMode = BlendMode.Plus,
+                )
+                drawCircle(
+                    color = vp.hotCore.copy(alpha = alpha * 0.90f),
+                    radius = e.sizePx * 0.72f,
+                    center = Offset(ex, ey),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TenRingsTransitionOverlay(
+    progress: () -> Float,
+    direction: Int,
+    centerX: Dp,
+    centerY: Dp,
+    palette: AnimatedSmokePalette,
+    modifier: Modifier = Modifier,
+) {
     // Pre-allocate deterministic physics seeds once (zero per-frame heap allocations).
     val ringSeeds = remember {
         val rng = Random(10_2026)
@@ -3031,36 +3364,54 @@ private fun TenRingsTransitionOverlay(
                 launchAngle = baseAngle,
                 radiusScale = 0.88f + rng.nextFloat() * 0.24f,
                 startDepthZ = (rng.nextFloat() - 0.45f) * 0.85f,
-                angularMomentum = 1.65f + rng.nextFloat() * 1.15f,
-                tumbleSpeedX = 2.6f + rng.nextFloat() * 3.2f,
-                tumbleSpeedY = 2.1f + rng.nextFloat() * 2.8f,
+                angularMomentum = 1.35f + rng.nextFloat() * 0.95f,
+                tumbleSpeedX = 2.0f + rng.nextFloat() * 2.4f,
+                tumbleSpeedY = 1.7f + rng.nextFloat() * 2.1f,
                 initialTiltX = rng.nextFloat() * PI.toFloat() * 2f,
                 initialTiltY = rng.nextFloat() * PI.toFloat() * 2f,
-                wobbleFreq = 7.5f + rng.nextFloat() * 5.0f,
+                wobbleFreq = 5.5f + rng.nextFloat() * 4.0f,
                 wobblePhase = rng.nextFloat() * PI.toFloat() * 2f,
                 runeOffset = rng.nextFloat() * 360f,
-                metallicBias = 0.85f + rng.nextFloat() * 0.30f,
+                metallicBias = 0.88f + rng.nextFloat() * 0.28f,
             )
         }
     }
 
     val sparkSeeds = remember {
-        val rng = Random(96_2026)
+        val rng = Random(140_2026)
         List(TenRingsSparkCount) { i ->
-            val theta = (i.toFloat() / TenRingsSparkCount) * PI.toFloat() * 2f + (rng.nextFloat() - 0.5f) * 0.28f
-            val elev = (rng.nextFloat() - 0.5f) * 1.15f
+            val theta = (i.toFloat() / TenRingsSparkCount) * PI.toFloat() * 2f + (rng.nextFloat() - 0.5f) * 0.26f
+            val elev = (rng.nextFloat() - 0.5f) * 1.20f
             val cosE = cos(elev)
             SparkSeed(
                 dirX = cos(theta) * cosE,
                 dirY = sin(theta) * cosE,
                 dirZ = sin(elev),
-                speed = 0.42f + rng.nextFloat() * 1.25f,
-                drag = 2.4f + rng.nextFloat() * 2.6f,
-                gravity = 0.18f + rng.nextFloat() * 0.30f,
-                lengthScale = 0.65f + rng.nextFloat() * 1.15f,
-                widthPx = 1.1f + rng.nextFloat() * 2.1f,
+                speed = 0.36f + rng.nextFloat() * 1.22f,
+                drag = 1.9f + rng.nextFloat() * 2.3f,
+                gravity = 0.14f + rng.nextFloat() * 0.26f,
+                lengthScale = 0.60f + rng.nextFloat() * 1.15f,
+                widthPx = 1.0f + rng.nextFloat() * 2.2f,
                 useSecondary = i % 3 == 0,
-                twinkleFreq = 18f + rng.nextFloat() * 24f,
+                twinkleFreq = 14f + rng.nextFloat() * 20f,
+                twinklePhase = rng.nextFloat() * PI.toFloat() * 2f,
+            )
+        }
+    }
+
+    val fgEmberSeeds = remember {
+        val rng = Random(48_2026)
+        List(TenRingsForegroundEmberCount) { i ->
+            FloatingEmberSeed(
+                angle = (i.toFloat() / TenRingsForegroundEmberCount) * PI.toFloat() * 2f + (rng.nextFloat() - 0.5f) * 0.32f,
+                radialSpeed = 0.30f + rng.nextFloat() * 0.72f,
+                swirlSpeed = (rng.nextFloat() - 0.5f) * 1.6f,
+                riseSpeed = 0.05f + rng.nextFloat() * 0.20f,
+                wobbleAmp = 6f + rng.nextFloat() * 18f,
+                wobbleFreq = 5f + rng.nextFloat() * 8f,
+                sizePx = 1.4f + rng.nextFloat() * 2.4f,
+                lifeEnd = 0.72f + rng.nextFloat() * 0.28f,
+                useSecondary = i % 3 == 0,
                 twinklePhase = rng.nextFloat() * PI.toFloat() * 2f,
             )
         }
@@ -3073,32 +3424,14 @@ private fun TenRingsTransitionOverlay(
     val ringYBuf = remember { FloatArray(TenRingsCount) }
     val trailPath = remember { Path() }
 
-    LaunchedEffect(trigger) {
-        progress = 0f
-        var impactFired = false
-        val startNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val elapsedSec = (nowNs - startNs) / 1_000_000_000f
-            val p = (elapsedSec / TenRingsDurationSec).coerceIn(0f, 1f)
-            progress = p
-            if (!impactFired && p >= TenRingsImpactT) {
-                impactFired = true
-                latestImpact()
-            }
-            if (p >= 1f) break
-        }
-        latestFinished()
-    }
-
     Canvas(modifier) {
-        val p = progress
+        val p = progress()
         if (p <= 0.001f || p >= 0.999f || size.width <= 1f || size.height <= 1f) return@Canvas
 
         val vp = buildVibrantRingPalette(palette)
         val minDim = min(size.width, size.height)
         val maxSpan = hypot(size.width, size.height) * 0.64f
-        val baseRingR = minDim * 0.118f
+        val baseRingR = minDim * 0.122f
         val fov = minDim * 1.50f
         val camZ = minDim * 1.65f
         val dirSign = if (direction >= 0) 1f else -1f
@@ -3106,44 +3439,44 @@ private fun TenRingsTransitionOverlay(
         // Damped kinetic screen micro-shake right at collision impact.
         var shakeX = 0f
         var shakeY = 0f
-        if (p >= TenRingsImpactT && p < TenRingsImpactT + 0.22f) {
-            val st = (p - TenRingsImpactT) / 0.22f
-            val decay = exp(-st * 7.2f)
-            val amp = 10.5.dp.toPx() * decay
-            shakeX = sin(st * 58f) * amp
-            shakeY = cos(st * 49f) * amp * 0.85f
+        if (p >= TenRingsImpactT && p < TenRingsImpactT + 0.18f) {
+            val st = (p - TenRingsImpactT) / 0.18f
+            val decay = exp(-st * 6.8f)
+            val amp = 10.dp.toPx() * decay
+            shakeX = sin(st * 54f) * amp
+            shakeY = cos(st * 46f) * amp * 0.85f
         }
 
         val originX = centerX.toPx() + shakeX
         val originY = centerY.toPx() + shakeY
         val origin = Offset(originX, originY)
 
-        if (p < TenRingsImpactT + 0.03f) {
+        if (p < TenRingsImpactT + 0.025f) {
             // =================================================================
-            // PHASE 1: GRAVITATIONAL & ORBITAL 10-RING COLLAPSE PHYSICS
+            // PHASE 1: WEIGHTY ORBITAL & GRAVITATIONAL 10-RING COLLAPSE PHYSICS
             // =================================================================
             val rawT = (p / TenRingsImpactT).coerceIn(0f, 1f)
-            // Inverse-square magnetic acceleration: graceful entry, violent whip-snap into center.
-            val radialCollapse = 1f - (1f - rawT).pow(1.35f) * (1f - 0.55f * rawT * rawT)
+            // Smooth cinematic entry that builds dramatic gravitational speed into the final lock-in.
+            val radialCollapse = 1f - (1f - rawT).pow(1.45f) * (1f - 0.50f * rawT * rawT)
             val remainingDistFrac = (1f - radialCollapse).coerceAtLeast(0f)
             // Elastic pre-impact compression right at the final 8% before fusion.
             val preCompression = if (rawT > 0.90f) {
                 val ct = (rawT - 0.90f) / 0.10f
-                1f - 0.18f * sin(ct * PI.toFloat())
+                1f - 0.16f * sin(ct * PI.toFloat())
             } else {
                 1f
             }
 
             // Ambient gravitational singularity glow building at the cover center.
-            val buildGlow = rawT.pow(2.4f)
+            val buildGlow = rawT.pow(2.2f)
             if (buildGlow > 0.02f) {
-                val coreR = (baseRingR * (0.9f + 2.2f * buildGlow)).coerceAtLeast(1f)
+                val coreR = (baseRingR * (0.95f + 2.3f * buildGlow)).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            vp.hotCore.copy(alpha = 0.55f * buildGlow),
-                            vp.primary.copy(alpha = 0.34f * buildGlow),
-                            vp.secondary.copy(alpha = 0.14f * buildGlow),
+                            vp.hotCore.copy(alpha = 0.58f * buildGlow),
+                            vp.primary.copy(alpha = 0.36f * buildGlow),
+                            vp.secondary.copy(alpha = 0.16f * buildGlow),
                             Color.Transparent,
                         ),
                         center = origin,
@@ -3158,9 +3491,9 @@ private fun TenRingsTransitionOverlay(
             // Compute 3D positions for all 10 rings so we can depth-sort (far -> near).
             for (i in 0 until TenRingsCount) {
                 val seed = ringSeeds[i]
-                // Conservation of angular momentum: orbital swirl speeds up dramatically as radius shrinks.
-                val swirl = dirSign * seed.angularMomentum * (rawT * 1.15f + rawT.pow(3.2f) * 1.85f)
-                val harmonicWobble = sin(rawT * seed.wobbleFreq + seed.wobblePhase) * 0.045f * remainingDistFrac
+                // Conservation of angular momentum: orbital swirl builds smoothly as radius shrinks.
+                val swirl = dirSign * seed.angularMomentum * (rawT * 1.10f + rawT.pow(3.0f) * 1.65f)
+                val harmonicWobble = sin(rawT * seed.wobbleFreq + seed.wobblePhase) * 0.042f * remainingDistFrac
                 val dist = maxSpan * (remainingDistFrac + harmonicWobble).coerceAtLeast(0f)
                 val theta = seed.launchAngle + swirl
                 val x3d = cos(theta) * dist
@@ -3185,14 +3518,14 @@ private fun TenRingsTransitionOverlay(
             }
 
             val phase1Fade = if (p > TenRingsImpactT) {
-                (1f - (p - TenRingsImpactT) / 0.03f).coerceIn(0f, 1f)
+                (1f - (p - TenRingsImpactT) / 0.025f).coerceIn(0f, 1f)
             } else {
                 ringSmoothstep(0f, 0.14f, rawT)
             }
 
             // Draw crackling magnetic/arcane energy arcs snapping between rings as they converge.
-            if (rawT > 0.34f && phase1Fade > 0.05f) {
-                val arcStrength = ringSmoothstep(0.34f, 0.96f, rawT) * phase1Fade
+            if (rawT > 0.30f && phase1Fade > 0.05f) {
+                val arcStrength = ringSmoothstep(0.30f, 0.96f, rawT) * phase1Fade
                 drawArcaneDischarges(
                     origin = origin,
                     ringX = ringXBuf,
@@ -3200,13 +3533,13 @@ private fun TenRingsTransitionOverlay(
                     ringZ = ringZBuf,
                     fov = fov,
                     camZ = camZ,
-                    time = rawT * 14f,
+                    time = rawT * 11f,
                     strength = arcStrength,
                     palette = vp,
                 )
             }
 
-            // Render each of the 10 forged reflective rings + its curved plasma comet trail.
+            // Render each of the 10 forged reflective rings + its curved plasma comet trail & shedding sparks.
             for (k in 0 until TenRingsCount) {
                 val idx = ringOrder[k]
                 val seed = ringSeeds[idx]
@@ -3218,48 +3551,64 @@ private fun TenRingsTransitionOverlay(
                 val sx = originX + x3d * persp
                 val sy = originY + y3d * persp
 
-                // Curved volumetric plasma comet trail behind the ring's orbital path.
+                // Curved volumetric plasma comet trail + 4 shedding micro-sparks behind each ring.
                 if (remainingDistFrac > 0.03f && phase1Fade > 0.05f) {
                     trailPath.reset()
                     trailPath.moveTo(sx, sy)
                     for (step in 1..6) {
-                        val lagT = (rawT - step * 0.034f).coerceAtLeast(0f)
-                        val lagCollapse = 1f - (1f - lagT).pow(1.35f) * (1f - 0.55f * lagT * lagT)
+                        val lagT = (rawT - step * 0.028f).coerceAtLeast(0f)
+                        val lagCollapse = 1f - (1f - lagT).pow(1.45f) * (1f - 0.50f * lagT * lagT)
                         val lagRem = (1f - lagCollapse).coerceAtLeast(0f)
-                        val lagSwirl = dirSign * seed.angularMomentum * (lagT * 1.15f + lagT.pow(3.2f) * 1.85f)
+                        val lagSwirl = dirSign * seed.angularMomentum * (lagT * 1.10f + lagT.pow(3.0f) * 1.65f)
                         val lagDist = maxSpan * lagRem
                         val lagTheta = seed.launchAngle + lagSwirl
                         val lx = cos(lagTheta) * lagDist
                         val ly = sin(lagTheta) * lagDist
                         val lz = seed.startDepthZ * minDim * 0.65f * lagRem.pow(0.85f)
                         val lPersp = (fov / (camZ - lz).coerceAtLeast(minDim * 0.25f)).coerceIn(0.45f, 2.4f)
-                        trailPath.lineTo(originX + lx * lPersp, originY + ly * lPersp)
+                        val px = originX + lx * lPersp
+                        val py = originY + ly * lPersp
+                        trailPath.lineTo(px, py)
+
+                        // Shedding golden/cover-colored micro-sparks along the ring's wake
+                        if (step in 2..5) {
+                            val jitterAngle = seed.wobblePhase + step * 2.4f + rawT * 9f
+                            val spreadPx = (5f + step * 4.5f) * lPersp
+                            val mx = px + cos(jitterAngle) * spreadPx
+                            val my = py + sin(jitterAngle) * spreadPx
+                            val moteAlpha = phase1Fade * (1f - step * 0.16f) * (0.45f + 0.55f * rawT)
+                            drawCircle(
+                                color = vp.hotCore.copy(alpha = moteAlpha.coerceIn(0f, 1f)),
+                                radius = (1.6f * lPersp).coerceAtLeast(0.8f),
+                                center = Offset(mx, my),
+                                blendMode = BlendMode.Plus,
+                            )
+                        }
                     }
-                    val trailAlpha = phase1Fade * (0.25f + 0.65f * rawT)
+                    val trailAlpha = phase1Fade * (0.26f + 0.64f * rawT)
                     drawPath(
                         path = trailPath,
-                        color = vp.primary.copy(alpha = trailAlpha * 0.38f),
+                        color = vp.primary.copy(alpha = trailAlpha * 0.40f),
                         style = Stroke(width = 16.dp.toPx() * persp * (0.6f + 0.4f * rawT), cap = StrokeCap.Round),
                         blendMode = BlendMode.Plus,
                     )
                     drawPath(
                         path = trailPath,
-                        color = vp.hotCore.copy(alpha = trailAlpha * 0.72f),
+                        color = vp.hotCore.copy(alpha = trailAlpha * 0.74f),
                         style = Stroke(width = 3.2.dp.toPx() * persp, cap = StrokeCap.Round),
                         blendMode = BlendMode.Plus,
                     )
                 }
 
-                // Tumble accelerates as the rings whip toward collision; flattens slightly right at fusion.
-                val tumbleAccel = 1f + rawT * rawT * 2.2f
+                // Tumble accelerates smoothly as the rings whip toward collision.
+                val tumbleAccel = 1f + rawT * rawT * 1.65f
                 val tiltX = seed.initialTiltX + rawT * seed.tumbleSpeedX * tumbleAccel
                 val tiltY = seed.initialTiltY + rawT * seed.tumbleSpeedY * tumbleAccel
-                // Foreshortening ratio for authentic 3D perspective ring projection.
                 val foreshorten = (0.34f + 0.66f * abs(cos(tiltX))).coerceIn(0.30f, 1.0f)
                 val rotDeg = (tiltY * 180f / PI.toFloat()) * dirSign
                 val ringR = baseRingR * seed.radiusScale * persp * (0.76f + 0.28f * rawT) * preCompression
-                val runeSpinDeg = seed.runeOffset + rawT * 520f * dirSign
-                val lightAngleRad = rawT * 7.5f + idx * 0.62f
+                val runeSpinDeg = seed.runeOffset + rawT * 420f * dirSign
+                val lightAngleRad = rawT * 6.2f + idx * 0.62f
 
                 drawForgedTenRing(
                     center = Offset(sx, sy),
@@ -3268,9 +3617,9 @@ private fun TenRingsTransitionOverlay(
                     rotationDeg = rotDeg,
                     runeSpinDeg = runeSpinDeg,
                     lightAngleRad = lightAngleRad,
-                    thickness = (8.5.dp.toPx() * persp * seed.metallicBias).coerceAtLeast(3.5f),
-                    extrudeDepth = (1.0f - foreshorten) * 7.5.dp.toPx() * persp,
-                    energyCharge = (0.55f + 0.55f * rawT),
+                    thickness = (8.8.dp.toPx() * persp * seed.metallicBias).coerceAtLeast(3.5f),
+                    extrudeDepth = (1.0f - foreshorten) * 7.8.dp.toPx() * persp,
+                    energyCharge = (0.58f + 0.54f * rawT),
                     alpha = phase1Fade,
                     palette = vp,
                 )
@@ -3279,11 +3628,11 @@ private fun TenRingsTransitionOverlay(
 
         if (p >= TenRingsImpactT) {
             // =================================================================
-            // PHASE 2 & 3: ELASTIC REBOUND IMPACT -> SUPERCHARGED 3D FLYBY
+            // PHASE 2 & 3: ELASTIC REBOUND IMPACT -> WEIGHTY 3D CAMERA FLYBY
             // =================================================================
             val postT = ((p - TenRingsImpactT) / (1f - TenRingsImpactT)).coerceIn(0f, 1f)
 
-            // 1. Blinding fusion flash, anamorphic horizontal lens flare, chromatic bokeh & dual shockwaves.
+            // 1. Blinding fusion flash, anamorphic horizontal lens flare, & dual shockwaves.
             drawImpactFlareAndWaves(
                 origin = origin,
                 postT = postT,
@@ -3292,7 +3641,7 @@ private fun TenRingsTransitionOverlay(
                 palette = vp,
             )
 
-            // 2. 96 Ballistic 3D Sparks with air drag & gravity drop.
+            // 2. 140 Ballistic 3D Sparks with air drag & gravity drop.
             drawBallisticSparks(
                 origin = origin,
                 postT = postT,
@@ -3303,45 +3652,69 @@ private fun TenRingsTransitionOverlay(
                 palette = vp,
             )
 
-            // 3. The single fused supercharged forged 3D ring:
-            //    - First 14%: physical elastic compression & damped recoil spring bounce.
-            //    - Next 86%: true 3D perspective rush toward the camera lens, then smooth natural vanish.
+            // 3. 48 Foreground swirling glowing embers floating outward as the big ring rushes in.
+            for (i in fgEmberSeeds.indices) {
+                val e = fgEmberSeeds[i]
+                if (postT >= e.lifeEnd) continue
+                val et = (postT / e.lifeEnd).coerceIn(0f, 1f)
+                val spread = 1f - exp(-et * 2.6f)
+                val dist = minDim * 0.95f * e.radialSpeed * spread
+                val ang = e.angle + e.swirlSpeed * et
+                val ex = origin.x + cos(ang) * dist + sin(et * e.wobbleFreq + e.twinklePhase) * e.wobbleAmp
+                val ey = origin.y + sin(ang) * dist - minDim * 0.22f * e.riseSpeed * et
+                val twinkle = 0.55f + 0.45f * sin(et * 18f + e.twinklePhase)
+                val alpha = (ringSmoothstep(0f, 0.08f, et) * (1f - ringSmoothstep(0.48f, 1f, et)) * twinkle).coerceIn(0f, 1f)
+                if (alpha <= 0.01f) continue
+
+                val col = if (e.useSecondary) vp.secondary else vp.primary
+                drawCircle(
+                    color = col.copy(alpha = alpha * 0.65f),
+                    radius = e.sizePx * 1.9f,
+                    center = Offset(ex, ey),
+                    blendMode = BlendMode.Plus,
+                )
+                drawCircle(
+                    color = vp.hotCore.copy(alpha = alpha * 0.95f),
+                    radius = e.sizePx * 0.65f,
+                    center = Offset(ex, ey),
+                    blendMode = BlendMode.Plus,
+                )
+            }
+
+            // 4. The single fused supercharged forged 3D ring:
+            //    - First 22%: physical elastic compression & damped recoil spring bounce.
+            //    - Next 78%: smooth, weighty 3D perspective rush toward the camera lens, then natural dissolve.
             val elasticBounce = if (postT < 0.24f) {
                 val bt = postT / 0.24f
-                // Compresses to 0.78x then springs out with physical overshoot.
                 1f - 0.24f * exp(-bt * 4.2f) * cos(bt * PI.toFloat() * 2.2f)
             } else {
                 1f
             }
 
-            // Exponential Z-axis acceleration straight toward the screen camera.
-            val rushProgress = ringSmoothstep(0.05f, 1.0f, postT).pow(2.05f)
+            val rushProgress = ringSmoothstep(0.06f, 1.0f, postT).pow(2.15f)
             val ringZ = camZ * 0.90f * rushProgress
             val flyPersp = (fov / (camZ - ringZ).coerceAtLeast(minDim * 0.14f)).coerceIn(0.9f, 11.5f)
-            val unifiedR = baseRingR * 1.18f * flyPersp * elasticBounce
+            val unifiedR = baseRingR * 1.20f * flyPersp * elasticBounce
 
-            // Gently levels toward the viewer as it rushes at the screen while spinning with intense reflections.
-            val flyTilt = (0.64f + 0.34f * ringSmoothstep(0.0f, 0.75f, postT)).coerceIn(0.60f, 0.98f)
-            val flyRotDeg = (-18f + postT * 110f) * dirSign
-            val flyRuneSpinDeg = postT * 780f * dirSign
-            val flyLightAngle = postT * 11.0f
+            val flyTilt = (0.64f + 0.34f * ringSmoothstep(0.0f, 0.78f, postT)).coerceIn(0.60f, 0.98f)
+            val flyRotDeg = (-18f + postT * 96f) * dirSign
+            val flyRuneSpinDeg = postT * 620f * dirSign
+            val flyLightAngle = postT * 9.2f
 
-            // Natural optical dissolve as the ring expands past the viewer's eyes.
-            val unifiedAlpha = (1f - ringSmoothstep(0.56f, 0.98f, postT)).coerceIn(0f, 1f)
-            val superCharge = (1.35f - 0.35f * postT).coerceAtLeast(0.8f)
+            val unifiedAlpha = (1f - ringSmoothstep(0.58f, 0.98f, postT)).coerceIn(0f, 1f)
+            val superCharge = (1.38f - 0.36f * postT).coerceAtLeast(0.82f)
 
             if (unifiedAlpha > 0.005f) {
-                // Subtle trailing ghost afterimage rings for buttery motion-blur depth at 120Hz.
                 if (postT > 0.12f && postT < 0.88f) {
                     for (ghost in 1..2) {
-                        val ghostScale = 1f - ghost * 0.095f * rushProgress
+                        val ghostScale = 1f - ghost * 0.09f * rushProgress
                         drawForgedTenRing(
                             center = origin,
                             radius = unifiedR * ghostScale,
                             foreshorten = flyTilt,
-                            rotationDeg = flyRotDeg - ghost * 8f * dirSign,
-                            runeSpinDeg = flyRuneSpinDeg - ghost * 35f * dirSign,
-                            lightAngleRad = flyLightAngle - ghost * 0.4f,
+                            rotationDeg = flyRotDeg - ghost * 7f * dirSign,
+                            runeSpinDeg = flyRuneSpinDeg - ghost * 30f * dirSign,
+                            lightAngleRad = flyLightAngle - ghost * 0.35f,
                             thickness = (11.dp.toPx() * (1f + 1.35f * rushProgress)).coerceAtMost(42.dp.toPx()),
                             extrudeDepth = 0f,
                             energyCharge = superCharge * 0.65f,
@@ -3351,7 +3724,6 @@ private fun TenRingsTransitionOverlay(
                     }
                 }
 
-                // Main supercharged unified forged ring rushing toward the screen.
                 drawForgedTenRing(
                     center = origin,
                     radius = unifiedR,
@@ -3433,7 +3805,6 @@ private fun DrawScope.drawForgedTenRing(
                 center = sideOffset,
                 style = Stroke(width = thickness * 1.04f),
             )
-            // Secondary rim bounce-light on the lower forged cylinder edge
             drawCircle(
                 color = palette.primary.copy(alpha = (0.34f * alpha).coerceIn(0f, 0.75f)),
                 radius = safeR,
@@ -3444,7 +3815,6 @@ private fun DrawScope.drawForgedTenRing(
         }
 
         // 3. Forged Brushed Alloy Body with Dynamic Multi-Light Anisotropic Reflections
-        // Rotating sweep gradient simulates brushed chrome catching key light, rim light & cover color.
         val sweepRotDeg = (lightAngleRad * 57.2958f) % 360f
         withTransform({
             rotate(degrees = sweepRotDeg, pivot = Offset.Zero)
@@ -3491,7 +3861,7 @@ private fun DrawScope.drawForgedTenRing(
                 blendMode = BlendMode.Plus,
             )
 
-            // Inner chamfered specular bevel reflection (opposite phase for authentic concave metal bounce)
+            // Inner chamfered specular bevel reflection
             val innerBevelR = (safeR - thickness * 0.44f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.sweepGradient(
@@ -3520,7 +3890,6 @@ private fun DrawScope.drawForgedTenRing(
         val runeGlowW = (thickness * 0.52f).coerceAtLeast(2.2f)
         val runeCoreW = (thickness * 0.22f).coerceAtLeast(1.1f)
 
-        // Recessed dark channel underneath the runes for realistic carved depth
         drawCircle(
             color = Color.Black.copy(alpha = 0.55f * alpha),
             radius = safeR,
@@ -3533,7 +3902,6 @@ private fun DrawScope.drawForgedTenRing(
             val runeSweep = if (r % 2 == 0) stepDeg * 0.56f else stepDeg * 0.38f
             val runeColor = if (r % 3 == 0) palette.secondary else palette.primary
 
-            // Glowing rune plasma bleed
             drawArc(
                 color = runeColor.copy(alpha = (0.85f * clampedCharge * alpha).coerceIn(0f, 1f)),
                 startAngle = startDeg,
@@ -3544,7 +3912,6 @@ private fun DrawScope.drawForgedTenRing(
                 style = Stroke(width = runeGlowW, cap = StrokeCap.Butt),
                 blendMode = BlendMode.Plus,
             )
-            // White-hot incandescent carved rune filament
             drawArc(
                 color = palette.hotCore.copy(alpha = (0.96f * alpha).coerceIn(0f, 1f)),
                 startAngle = startDeg + 1.5f,
@@ -3556,7 +3923,6 @@ private fun DrawScope.drawForgedTenRing(
                 blendMode = BlendMode.Plus,
             )
 
-            // Micro-etched radial nano-ticks between rune segments
             val tickRad = Math.toRadians((startDeg - 4.5f).toDouble()).toFloat()
             val tc = cos(tickRad)
             val ts = sin(tickRad)
@@ -3571,7 +3937,7 @@ private fun DrawScope.drawForgedTenRing(
             )
         }
 
-        // 5. Razor-Sharp Specular Star-Glint Reflections on the Polished Bevels (2 opposing hot spots)
+        // 5. Razor-Sharp Specular Star-Glint Reflections on the Polished Bevels
         val glintIntensity = (0.65f + 0.35f * sin(lightAngleRad * 2.5f)) * alpha
         if (glintIntensity > 0.12f) {
             for (g in 0..1) {
@@ -3636,7 +4002,6 @@ private fun DrawScope.drawArcaneDischarges(
     val minDim = min(size.width, size.height)
     for (i in 0 until TenRingsCount) {
         val next = (i + 1) % TenRingsCount
-        // Only spark between rings that are getting close enough to arc
         val p1 = (fov / (camZ - ringZ[i]).coerceAtLeast(minDim * 0.25f)).coerceIn(0.45f, 2.4f)
         val p2 = (fov / (camZ - ringZ[next]).coerceAtLeast(minDim * 0.25f)).coerceIn(0.45f, 2.4f)
         val a = Offset(origin.x + ringX[i] * p1, origin.y + ringY[i] * p1)
@@ -3651,7 +4016,6 @@ private fun DrawScope.drawArcaneDischarges(
         val kink = Offset(mid.x + nx * jitter, mid.y + ny * jitter)
         val flicker = (0.45f + 0.55f * abs(sin(time * 11.7f + i * 3.7f))) * strength
 
-        // Outer electric glow
         drawLine(
             color = palette.primary.copy(alpha = 0.42f * flicker),
             start = a,
@@ -3668,7 +4032,6 @@ private fun DrawScope.drawArcaneDischarges(
             cap = StrokeCap.Round,
             blendMode = BlendMode.Plus,
         )
-        // White-hot lightning filament
         drawLine(
             color = palette.hotCore.copy(alpha = 0.88f * flicker),
             start = a,
@@ -3690,7 +4053,7 @@ private fun DrawScope.drawArcaneDischarges(
 
 /**
  * Collision impact VFX: blinding core flash, anamorphic horizontal lens flare,
- * prismatic chromatic bokeh rings, and dual expanding kinetic shockwaves.
+ * and dual expanding kinetic shockwaves.
  */
 private fun DrawScope.drawImpactFlareAndWaves(
     origin: Offset,
@@ -3699,7 +4062,6 @@ private fun DrawScope.drawImpactFlareAndWaves(
     minDim: Float,
     palette: VibrantRingPalette,
 ) {
-    // 1. Blinding Core Fusion Flash (fast punch, smooth atmospheric falloff)
     if (postT < 0.48f) {
         val ft = postT / 0.48f
         val flashAlpha = (1f - ft).pow(2.1f)
@@ -3722,7 +4084,6 @@ private fun DrawScope.drawImpactFlareAndWaves(
         )
     }
 
-    // 2. Anamorphic Cinema Horizontal Lens Flare
     if (postT < 0.56f) {
         val lt = postT / 0.56f
         val flareAlpha = (1f - lt).pow(1.75f)
@@ -3740,7 +4101,6 @@ private fun DrawScope.drawImpactFlareAndWaves(
             startX = origin.x - halfW,
             endX = origin.x + halfW,
         )
-        // Soft wide anamorphic bloom bar
         drawLine(
             brush = flareBrush,
             start = Offset(origin.x - halfW, origin.y),
@@ -3749,7 +4109,6 @@ private fun DrawScope.drawImpactFlareAndWaves(
             cap = StrokeCap.Round,
             blendMode = BlendMode.Plus,
         )
-        // Razor-sharp core streak
         drawLine(
             brush = flareBrush,
             start = Offset(origin.x - halfW * 0.92f, origin.y),
@@ -3760,13 +4119,11 @@ private fun DrawScope.drawImpactFlareAndWaves(
         )
     }
 
-    // 3. Dual Expanding Kinetic Shockwave Rings + Chromatic Bokeh Halo
     if (postT < 0.72f) {
         val wt = postT / 0.72f
         val easeOut = 1f - (1f - wt).pow(3.2f)
         val waveAlpha = (1f - wt).pow(1.65f)
 
-        // Primary fast hot shockwave
         val wave1R = baseRingR * 0.95f + minDim * 0.95f * easeOut
         drawCircle(
             color = palette.primary.copy(alpha = 0.58f * waveAlpha),
@@ -3783,7 +4140,6 @@ private fun DrawScope.drawImpactFlareAndWaves(
             blendMode = BlendMode.Plus,
         )
 
-        // Secondary trailing vibrant plasma wave (chromatic offset)
         val wave2R = baseRingR * 0.75f + minDim * 0.68f * (1f - (1f - wt).pow(2.2f))
         drawCircle(
             color = palette.secondary.copy(alpha = 0.46f * waveAlpha),
@@ -3796,7 +4152,7 @@ private fun DrawScope.drawImpactFlareAndWaves(
 }
 
 /**
- * 96 Ballistic 3D Sparks bursting from the collision plane with air-drag deceleration,
+ * 140 Ballistic 3D Sparks bursting from the collision plane with air-drag deceleration,
  * gravity drop, perspective depth scaling, and glowing velocity-stretched tails.
  */
 private fun DrawScope.drawBallisticSparks(
@@ -3813,12 +4169,11 @@ private fun DrawScope.drawBallisticSparks(
     val globalFade = (1f - ringSmoothstep(0.45f, 0.92f, postT)).coerceIn(0f, 1f)
     if (globalFade <= 0.01f) return
 
-    val baseSpeedPx = minDim * 1.45f
-    val gravityPx = minDim * 0.75f
+    val baseSpeedPx = minDim * 1.15f
+    val gravityPx = minDim * 0.48f
 
     for (i in seeds.indices) {
         val s = seeds[i]
-        // Exact analytical integral of velocity under exponential air drag: x(t) = v0 * (1 - e^(-k*t)) / k
         val dragFactor = (1f - exp(-s.drag * tSec)) / s.drag
         val instVelFactor = exp(-s.drag * tSec)
         val dist = baseSpeedPx * s.speed * dragFactor
@@ -3831,8 +4186,7 @@ private fun DrawScope.drawBallisticSparks(
         val headX = origin.x + x3d * persp
         val headY = origin.y + y3d * persp
 
-        // Instantaneous velocity vector for authentic motion-blurred spark tail
-        val tailDt = 0.026f * s.lengthScale
+        val tailDt = 0.032f * s.lengthScale
         val vx = s.dirX * baseSpeedPx * s.speed * instVelFactor
         val vy = s.dirY * baseSpeedPx * s.speed * instVelFactor + gravityPx * s.gravity * tSec
         val tailX = headX - vx * tailDt * persp
@@ -3842,7 +4196,6 @@ private fun DrawScope.drawBallisticSparks(
         val sparkAlpha = (globalFade * twinkle).coerceIn(0f, 1f)
         val col = if (s.useSecondary) palette.secondary else palette.primary
 
-        // Vibrant outer spark glow
         drawLine(
             color = col.copy(alpha = sparkAlpha * 0.58f),
             start = Offset(tailX, tailY),
@@ -3851,7 +4204,6 @@ private fun DrawScope.drawBallisticSparks(
             cap = StrokeCap.Round,
             blendMode = BlendMode.Plus,
         )
-        // White-hot spark core
         drawLine(
             color = palette.hotCore.copy(alpha = sparkAlpha * 0.96f),
             start = Offset(tailX, tailY),
