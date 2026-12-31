@@ -449,17 +449,19 @@ fun NowPlaying(
                         auroraShow.animateTo(1f, tween(700))
                     }
                 }
-                DialAuroraBackdrop(
-                    position = dialPosition,
-                    durationMs = state.durationMs,
-                    dialRadius = stage.dialRadius,
-                    dialPivotY = stage.dialPivotY,
-                    palette = dialColours,
-                    running = shown && state.isPlaying && !still && !lyricsUp,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * auroraShow.value },
-                )
+                if (shown && !lyricsUp) {
+                    DialAuroraBackdrop(
+                        position = dialPosition,
+                        durationMs = state.durationMs,
+                        dialRadius = stage.dialRadius,
+                        dialPivotY = stage.dialPivotY,
+                        palette = dialColours,
+                        running = state.isPlaying && !still,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) * auroraShow.value },
+                    )
+                }
                 // Reactive atmospheric background surge + inward/outward particle field during Ten Rings VFX.
-                if (tenRingsActive && !reduceMotion) {
+                if (shown && !lyricsUp && tenRingsActive && !reduceMotion) {
                     TenRingsBackgroundReaction(
                         progress = { tenRingsProgress.floatValue },
                         direction = tenRingsDirection,
@@ -470,20 +472,22 @@ fun NowPlaying(
                     )
                 }
                 // Smoke behind the cover: woken only by the heaviest bass, then curling round it in real time.
-                CoverBassSmoke(
-                    spot = printSpot,
-                    palette = dialColours,
-                    running = shown && state.isPlaying && !still && !lyricsUp,
-                    now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        // Gone under a film or video, and while the Ten Rings have the stage.
-                        val cover = maxOf(
-                            films.maxOfOrNull { it.up.value } ?: 0f,
-                            videos.maxOfOrNull { it.up.value } ?: 0f,
-                        ).coerceIn(0f, 1f)
-                        alpha = grown(Growth::ground) * (1f - cover) * auroraShow.value
-                    },
-                )
+                if (shown && !lyricsUp) {
+                    CoverBassSmoke(
+                        spot = printSpot,
+                        palette = dialColours,
+                        running = state.isPlaying && !still,
+                        now = { if (state.bitPerfect || cast.casting) null else container.playback.positionNow() },
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            // Gone under a film or video, and while the Ten Rings have the stage.
+                            val cover = maxOf(
+                                films.maxOfOrNull { it.up.value } ?: 0f,
+                                videos.maxOfOrNull { it.up.value } ?: 0f,
+                            ).coerceIn(0f, 1f)
+                            alpha = grown(Growth::ground) * (1f - cover) * auroraShow.value
+                        },
+                    )
+                }
                 Column(
                     Modifier.at(stage.heading).bloom(window, player),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2877,6 +2881,12 @@ private const val CoverSmokeIdle = 0f
 /** How close to the song's heaviest recent bass a hit must come (0..1). Lower = triggers more often. */
 private const val CoverSmokeThreshold = 0.86f
 
+/** How strong the smoke is at its fullest (0..1). */
+private const val CoverSmokeStrength = 0.65f
+
+/** The custom GPU shader. Off: plain soft puffs, which need no shader or offscreen layer. */
+private const val CoverSmokeUseShader = false
+
 private const val COVER_SMOKE_AGSL = """
 uniform float2 iCenter;
 uniform float2 iHalf;
@@ -2961,9 +2971,9 @@ private fun CoverBassSmoke(
     val readNow by rememberUpdatedState(now)
     var clock by remember { mutableFloatStateOf(0f) }
     var energy by remember { mutableFloatStateOf(0f) }
-    val layer = rememberGraphicsLayer()
+    val layer = if (CoverSmokeUseShader) rememberGraphicsLayer() else null
     val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (CoverSmokeUseShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(COVER_SMOKE_AGSL) }.getOrNull()
         } else {
             null
@@ -3007,8 +3017,8 @@ private fun CoverBassSmoke(
     }
 
     Canvas(modifier) {
-        val e = energy
-        if (e < 0.01f) return@Canvas
+        val e = energy * CoverSmokeStrength
+        if (e < 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
         val w = spot.w.toPx()
         val h = spot.h.toPx()
         val center = Offset(spot.x.toPx() + w / 2f, spot.y.toPx() + h / 2f)
@@ -3016,7 +3026,7 @@ private fun CoverBassSmoke(
         val p2 = palette.secondary
         val p3 = palette.highlight
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null && layer != null) {
             // Drawn small and scaled up, as the dial's smoke is.
             val small = 0.4f
             val lowW = (size.width * small).roundToInt().coerceAtLeast(1)
@@ -3037,15 +3047,21 @@ private fun CoverBassSmoke(
             }
             scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) { drawLayer(layer) }
         } else {
-            // Android 12 and below: soft puffs circling the cover.
-            val r = w * 0.34f
-            for (i in 0 until 8) {
-                val a = clock * 0.42f + i * PI.toFloat() / 4f
-                val puff = Offset(center.x + cos(a) * w * 0.52f, center.y + sin(a) * h * 0.52f)
-                val tone = if (i % 2 == 0) p1 else p2
+            // Soft puffs of two sizes circling the cover, each swelling and drifting at its own pace.
+            for (i in 0 until 14) {
+                val a = clock * (if (i % 2 == 0) 0.42f else 0.30f) + i * 2f * PI.toFloat() / 14f
+                val swell = sin(clock * 0.7f + i * 1.7f)
+                val r = (w * (0.24f + 0.05f * swell + 0.06f * (i % 2))).coerceAtLeast(1f)
+                val out = 0.52f + 0.05f * swell
+                val puff = Offset(center.x + cos(a) * w * out, center.y + sin(a) * h * out)
+                val tone = when (i % 3) {
+                    0 -> p1
+                    1 -> p2
+                    else -> p3
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(tone.copy(alpha = 0.55f * e), Color.Transparent),
+                        colors = listOf(tone.copy(alpha = 0.40f * e), tone.copy(alpha = 0.16f * e), Color.Transparent),
                         center = puff,
                         radius = r,
                     ),
@@ -3106,8 +3122,8 @@ private fun BottomGlyphLighting(
             peak = max(max(low, peak - dt * 0.08f), 0.05f)
             val punch = (low / peak).coerceIn(0f, 1f)
             // Instant attack, quick fall: each beat reads as a flash.
-            kick = max(punch * punch, kick * exp(-dt * 8f))
-            body = max((level * 4.4f).coerceIn(0f, 1f), body * exp(-dt * 5.5f))
+            kick = max(punch * punch * punch, kick * exp(-dt * 11f))
+            body = max((level * 3.1f).coerceIn(0f, 1f), body * exp(-dt * 7f))
         }
     }
 
@@ -3145,21 +3161,19 @@ private fun BottomGlyphLighting(
             val stroke = thicknessDp * unit
             // Atmospheric wide diffuser bloom + tight optical halo via native BlurMaskFilter
             drawIntoCanvas { canvas ->
-                glowPaint.strokeWidth = stroke * 7.5f
-                glowPaint.maskFilter = BlurMaskFilter((22f * unit).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
-                glowPaint.color = p1.copy(alpha = 0.90f * energy).toArgb()
+                glowPaint.strokeWidth = stroke * 5.2f
+                glowPaint.maskFilter = BlurMaskFilter((14f * unit).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = p1.copy(alpha = 0.58f * energy).toArgb()
                 canvas.nativeCanvas.drawLine(start.x, start.y, end.x, end.y, glowPaint)
 
-                glowPaint.strokeWidth = stroke * 3.4f
-                glowPaint.maskFilter = BlurMaskFilter((7f * unit).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
-                glowPaint.color = p3.copy(alpha = energy).toArgb()
-                canvas.nativeCanvas.drawLine(start.x, start.y, end.x, end.y, glowPaint)
-                // A second tight pass, for a hotter halo.
+                glowPaint.strokeWidth = stroke * 2.5f
+                glowPaint.maskFilter = BlurMaskFilter((5.5f * unit).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = p3.copy(alpha = 0.82f * energy).toArgb()
                 canvas.nativeCanvas.drawLine(start.x, start.y, end.x, end.y, glowPaint)
             }
             // Saturated diffuser body
             drawLine(
-                color = p3.copy(alpha = energy),
+                color = p3.copy(alpha = 0.92f * energy),
                 start = start,
                 end = end,
                 strokeWidth = stroke,
@@ -3168,10 +3182,10 @@ private fun BottomGlyphLighting(
             )
             // White-hot optical LED filament core
             drawLine(
-                color = Color.White.copy(alpha = energy),
+                color = Color.White.copy(alpha = 0.95f * energy),
                 start = start,
                 end = end,
-                strokeWidth = (stroke * 0.58f).coerceAtLeast(1f),
+                strokeWidth = (stroke * 0.46f).coerceAtLeast(1f),
                 cap = StrokeCap.Round,
                 blendMode = BlendMode.Screen,
             )
@@ -3180,12 +3194,12 @@ private fun BottomGlyphLighting(
         fun drawGlyphDot(center: Offset, energy: Float, radiusDp: Float) {
             if (energy <= 0.01f) return
             val r = radiusDp * unit
-            val haloR = (r * 9f).coerceAtLeast(1f)
+            val haloR = (r * 6.5f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        p3.copy(alpha = 0.95f * energy),
-                        p1.copy(alpha = 0.60f * energy),
+                        p3.copy(alpha = 0.65f * energy),
+                        p1.copy(alpha = 0.32f * energy),
                         Color.Transparent,
                     ),
                     center = center,
@@ -3204,7 +3218,7 @@ private fun BottomGlyphLighting(
             start = Offset(cx - coreHalf, baseY),
             end = Offset(cx + coreHalf, baseY),
             energy = kick,
-            thicknessDp = 3.6f,
+            thicknessDp = 2.8f,
         )
         // Left & right inner wing bars (subtle upward contour lift toward outer edges)
         val innerLift = 1.6.dp.toPx()
@@ -3213,13 +3227,13 @@ private fun BottomGlyphLighting(
             start = Offset(cx - innerStart, baseY),
             end = Offset(cx - innerEnd, baseY - innerLift),
             energy = innerEnergy,
-            thicknessDp = 3.0f,
+            thicknessDp = 2.3f,
         )
         drawGlyphBar(
             start = Offset(cx + innerStart, baseY),
             end = Offset(cx + innerEnd, baseY - innerLift),
             energy = innerEnergy,
-            thicknessDp = 3.0f,
+            thicknessDp = 2.3f,
         )
         // Left & right outer accent dashes
         val outerLiftStart = 2.2.dp.toPx()
@@ -3229,19 +3243,19 @@ private fun BottomGlyphLighting(
             start = Offset(cx - outerStart, baseY - outerLiftStart),
             end = Offset(cx - outerEnd, baseY - outerLiftEnd),
             energy = outerEnergy,
-            thicknessDp = 2.4f,
+            thicknessDp = 1.85f,
         )
         drawGlyphBar(
             start = Offset(cx + outerStart, baseY - outerLiftStart),
             end = Offset(cx + outerEnd, baseY - outerLiftEnd),
             energy = outerEnergy,
-            thicknessDp = 2.4f,
+            thicknessDp = 1.85f,
         )
         // Precision outer tip LED micro-dots
         val dotY = baseY - 6.0.dp.toPx()
         val dotEnergy = body * body
-        drawGlyphDot(Offset(cx - dotX, dotY), dotEnergy, radiusDp = 2.1f)
-        drawGlyphDot(Offset(cx + dotX, dotY), dotEnergy, radiusDp = 2.1f)
+        drawGlyphDot(Offset(cx - dotX, dotY), dotEnergy, radiusDp = 1.6f)
+        drawGlyphDot(Offset(cx + dotX, dotY), dotEnergy, radiusDp = 1.6f)
     }
 }
 // ---------------------------------------------------------------------------
