@@ -2,6 +2,9 @@
 
 package app.aether.ui.home
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.view.TextureView
@@ -9,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -291,24 +295,48 @@ fun HomeScreen() {
 
     val reduce = LocalReduceMotion.current
     val roomsHidden = LocalRoomsHidden.current
+    val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resumed by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val bgActive = !roomsHidden() && resumed.isAtLeast(Lifecycle.State.RESUMED)
 
-    // Single bloom wave played once as the flower opens (~2 s). With Reduce Motion on, stays settled.
-    val wave = remember { Animatable(if (reduce) 1f else 0f) }
-    var waveStarted by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(reduce, bgActive) {
-        if (reduce) {
+    // playedOnce survives screen rotation (rememberSaveable) so rotation doesn't replay the intro.
+    // A fresh launch or swipe-away starts with playedOnce = false (reopenTick = 0 -> replays).
+    // Returning from Home/Recents fires ON_STOP (without isChangingConfigurations) -> ON_START
+    // increments reopenTick so both the bloom video and red wave replay together.
+    var playedOnce by rememberSaveable { mutableStateOf(false) }
+    var reopenTick by remember { mutableIntStateOf(if (playedOnce) -1 else 0) }
+    DisposableEffect(lifecycle, context) {
+        var stoppedInBackground = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    val changingConfig = context.findActivity()?.isChangingConfigurations == true
+                    if (!changingConfig) stoppedInBackground = true
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (stoppedInBackground) {
+                        stoppedInBackground = false
+                        reopenTick = if (reopenTick < 0) 1 else reopenTick + 1
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    // Single bloom wave played once per fresh launch / reopen (~2 s). With Reduce Motion on, stays settled.
+    val wave = remember { Animatable(if (reduce || reopenTick < 0) 1f else 0f) }
+    LaunchedEffect(reopenTick, reduce) {
+        if (reduce || reopenTick < 0) {
             wave.snapTo(1f)
-            waveStarted = true
             return@LaunchedEffect
         }
-        if (!waveStarted && bgActive) {
-            waveStarted = true
-            wave.snapTo(0f)
-            wave.animateTo(1f, tween(BloomWaveDurationMs, easing = FastOutSlowInEasing))
-        }
+        playedOnce = true
+        wave.snapTo(0f)
+        wave.animateTo(1f, tween(BloomWaveDurationMs, easing = FastOutSlowInEasing))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -325,7 +353,8 @@ fun HomeScreen() {
         ) {
             item(key = "masthead") {
                 Masthead(
-                    Modifier.separate(),
+                    reopenTick = reopenTick,
+                    modifier = Modifier.separate(),
                     onScreen = { list.firstVisibleItemIndex == 0 },
                 )
             }
@@ -419,13 +448,25 @@ private fun HomeBloomBackground(wave: () -> Float, active: Boolean, modifier: Mo
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
+        val bgLayer = rememberGraphicsLayer()
         Canvas(modifier.background(BloomBlack)) {
             if (size.width <= 1f || size.height <= 1f) return@Canvas
-            shader.setFloatUniform("iResolution", size.width, size.height)
-            shader.setFloatUniform("iCenter", size.width * 0.5f / size.width, 0.30f)
-            shader.setFloatUniform("iTime", time)
-            shader.setFloatUniform("iWave", wave().coerceIn(0f, 1f))
-            drawRect(brush = brush, size = size)
+            val scale = 0.35f
+            val lowW = (size.width * scale).toInt().coerceAtLeast(1)
+            val lowH = (size.height * scale).toInt().coerceAtLeast(1)
+            bgLayer.record(size = androidx.compose.ui.unit.IntSize(lowW, lowH)) {
+                shader.setFloatUniform("iResolution", lowW.toFloat(), lowH.toFloat())
+                shader.setFloatUniform("iCenter", 0.5f, 0.30f)
+                shader.setFloatUniform("iTime", time)
+                shader.setFloatUniform("iWave", wave().coerceIn(0f, 1f))
+                drawRect(brush = brush, size = androidx.compose.ui.geometry.Size(lowW.toFloat(), lowH.toFloat()))
+            }
+            val invX = size.width / lowW.toFloat()
+            val invY = size.height / lowH.toFloat()
+            drawContext.canvas.save()
+            drawContext.canvas.scale(invX, invY)
+            drawLayer(bgLayer)
+            drawContext.canvas.restore()
         }
     } else {
         // Below Android 13: layered maroon-to-black Compose gradients + single expanding red bloom wave.
@@ -474,7 +515,13 @@ private fun HomeBloomBackground(wave: () -> Float, active: Boolean, modifier: Mo
     }
 }
 
-private fun createMutedVideoPlayer(context: android.content.Context, rawRes: Int, repeat: Boolean): ExoPlayer =
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun createMutedVideoPlayer(context: Context, rawRes: Int, repeat: Boolean): ExoPlayer =
     ExoPlayer.Builder(context).build().apply {
         setAudioAttributes(
             AudioAttributes.Builder()
@@ -496,10 +543,12 @@ private fun createMutedVideoPlayer(context: android.content.Context, rawRes: Int
  * The front page's masthead: plays bloom.mp4 once (center-cropped red flower), then crossfades
  * smoothly (~700 ms, no black frame) into preloaded loop.mp4 (full-width uncropped glitch head,
  * screen-blended into the maroon/black backdrop with top and bottom edges feathered).
+ * Replays on fresh launch and on reopen after ON_STOP (driven by [reopenTick]), not on rotation,
+ * tab switches, scrolling, closing Now Playing, or pulling down the notification shade.
  * With Reduce Motion enabled, displays a still frame with no playback or wave.
  */
 @Composable
-private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean) {
+private fun Masthead(reopenTick: Int, modifier: Modifier = Modifier, onScreen: () -> Boolean) {
     val reduce = LocalReduceMotion.current
     val context = LocalContext.current
     val roomsHidden = LocalRoomsHidden.current
@@ -512,12 +561,13 @@ private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean) {
     var loopFirstFrame by remember { mutableStateOf(false) }
     var bloomFirstFrame by remember { mutableStateOf(false) }
     var bloomEnded by remember { mutableStateOf(false) }
-    var inLoop by remember { mutableStateOf(reduce) }
+    val startSettled = reduce || reopenTick < 0
+    var inLoop by remember { mutableStateOf(startSettled) }
     var crossfading by remember { mutableStateOf(false) }
-    var transitionStarted by remember { mutableStateOf(reduce) }
+    var transitionStarted by remember { mutableStateOf(startSettled) }
 
-    val bloomAlpha = remember { Animatable(if (reduce) 0f else 0f) }
-    val loopAlpha = remember { Animatable(if (reduce) 1f else 0f) }
+    val bloomAlpha = remember { Animatable(0f) }
+    val loopAlpha = remember { Animatable(if (startSettled) 1f else 0f) }
 
     val shouldPlay = !reduce && onScreen() && !roomsHidden() && resumed.isAtLeast(Lifecycle.State.RESUMED)
 
@@ -570,30 +620,72 @@ private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean) {
         loopPlayer.playWhenReady = shouldPlay && (inLoop || crossfading)
     }
 
-    // Fade bloom in on its first rendered frame so no black flash shows at startup.
-    LaunchedEffect(bloomFirstFrame, reduce) {
-        if (!reduce && bloomFirstFrame && !transitionStarted) {
+    // Single replay coordinator keyed on (reopenTick, reduce):
+    // - On fresh launch (0) or reopen after ON_STOP (1, 2, ...): resets state, seeks both players to 0,
+    //   fades bloom in immediately (never waits indefinitely for a repeat onRenderedFirstFrame),
+    //   and crossfades smoothly into loop.mp4 ~700 ms before bloom ends.
+    // - On rotation (reopenTick == -1) or Reduce Motion: stays settled on loop.mp4.
+    LaunchedEffect(reopenTick, reduce) {
+        if (reduce) {
+            inLoop = true
+            transitionStarted = true
+            crossfading = false
+            bloomPlayer.playWhenReady = false
+            loopPlayer.playWhenReady = false
+            bloomAlpha.snapTo(0f)
+            loopAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (reopenTick < 0) {
+            inLoop = true
+            transitionStarted = true
+            crossfading = false
+            bloomAlpha.snapTo(0f)
+            loopAlpha.snapTo(1f)
+            bloomPlayer.playWhenReady = false
+            loopPlayer.playWhenReady = shouldPlay
+            return@LaunchedEffect
+        }
+
+        // Reset both players and all transition flags for a clean replay.
+        bloomEnded = false
+        inLoop = false
+        crossfading = false
+        transitionStarted = false
+        bloomAlpha.snapTo(0f)
+        loopAlpha.snapTo(0f)
+        loopPlayer.playWhenReady = false
+        loopPlayer.seekTo(0L)
+        bloomPlayer.seekTo(0L)
+        bloomPlayer.playWhenReady = shouldPlay
+
+        // On first ever launch, wait briefly for bloom's first frame (max 450 ms) so there's no flash.
+        // On reopens, fade in immediately — ExoPlayer may not re-fire onRenderedFirstFrame after seekTo(0).
+        if (!bloomFirstFrame) {
+            kotlinx.coroutines.withTimeoutOrNull(450L) {
+                snapshotFlow { bloomFirstFrame }.first { it }
+            }
+        }
+        launch {
             bloomAlpha.animateTo(1f, tween(360, easing = Motion.Editorial))
         }
-    }
 
-    // Switch cleanly from bloom.mp4 to loop.mp4 ~700 ms before bloom ends (or on STATE_ENDED).
-    LaunchedEffect(reduce, bloomFirstFrame, shouldPlay) {
-        if (reduce || transitionStarted) return@LaunchedEffect
-        snapshotFlow { bloomEnded || bloomFirstFrame }.first { it }
+        // Wait until ~700 ms before bloom ends (or STATE_ENDED), with a wall-clock safety cap so
+        // it never gets stuck even if playback pauses briefly or duration is unset.
+        val startMs = android.os.SystemClock.elapsedRealtime()
         while (!bloomEnded) {
             val dur = bloomPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: BloomDurationFallbackMs
             val triggerAt = (dur - CrossfadeMs).coerceAtLeast(100L)
             if (bloomPlayer.currentPosition >= triggerAt) break
+            if (android.os.SystemClock.elapsedRealtime() - startMs > BloomDurationFallbackMs + 2_000L && bloomPlayer.playbackState == Player.STATE_ENDED) break
             delay(40L)
         }
-        if (transitionStarted) return@LaunchedEffect
+
         transitionStarted = true
         crossfading = true
-        if (shouldPlay) loopPlayer.playWhenReady = true
-        // Wait briefly for loop's first frame if it isn't rendered yet so we never crossfade to black.
+        loopPlayer.playWhenReady = !reduce && onScreen() && !roomsHidden() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         if (!loopFirstFrame) {
-            kotlinx.coroutines.withTimeoutOrNull(600L) {
+            kotlinx.coroutines.withTimeoutOrNull(450L) {
                 snapshotFlow { loopFirstFrame }.first { it }
             }
         }
@@ -604,19 +696,6 @@ private fun Masthead(modifier: Modifier = Modifier, onScreen: () -> Boolean) {
         inLoop = true
         crossfading = false
         bloomPlayer.playWhenReady = false
-    }
-
-    // With Reduce Motion on, show loop's still frame immediately without animating.
-    LaunchedEffect(reduce) {
-        if (reduce) {
-            inLoop = true
-            transitionStarted = true
-            crossfading = false
-            bloomPlayer.playWhenReady = false
-            loopPlayer.playWhenReady = false
-            bloomAlpha.snapTo(0f)
-            loopAlpha.snapTo(1f)
-        }
     }
 
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
