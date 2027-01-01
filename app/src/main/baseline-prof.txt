@@ -1,6 +1,16 @@
 # AETHER's own code, marked hot and for loading at start-up: wildcards rather than a recorded
-# profile, as BitChord ships (a recorded one can only cover the paths the recording walked, and goes
-# stale with every change). The libraries bring their own. What this buys is the first time anything
-# runs: the first page opened, the first folder flown, without the interpreter's stumble.
+# profile, covering startup, Home scrolling, opening Now Playing, and switching tabs.
 HSPLapp/aether/**->**(**)**
 Lapp/aether/**;
+
+# Explicit hot-path packages for startup, Home scrolling, Now Playing, and tab switching.
+HSPLapp/aether/ui/ShellKt;->**(**)**
+HSPLapp/aether/ui/home/HomeKt;->**(**)**
+HSPLapp/aether/ui/player/NowPlayingKt;->**(**)**
+HSPLapp/aether/ui/player/MiniPlayerKt;->**(**)**
+HSPLapp/aether/ui/PagesKt;->**(**)**
+
+# Media3 ExoPlayer paths used by the Home bloom intro and playback engine.
+HSPLandroidx/media3/exoplayer/ExoPlayer$Builder;->**(**)**
+HSPLandroidx/media3/exoplayer/ExoPlayerImpl;->**(**)**
+Landroidx/media3/exoplayer/ExoPlayerImpl;

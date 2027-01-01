@@ -158,6 +158,8 @@ import app.aether.core.designsystem.glass.backdrop.Backdrop
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -368,7 +370,8 @@ fun Shell() {
         }
     }
 
-    CompositionLocalProvider(LocalActions provides actions) {
+    val bloomWave = remember { BloomWaveHost() }
+    CompositionLocalProvider(LocalActions provides actions, LocalBloomWave provides bloomWave) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val screen = with(density) { maxHeight.toPx() }
             val screenWidth = with(density) { maxWidth.toPx() }
@@ -560,7 +563,55 @@ fun Shell() {
             )
             MetalCardOverlay(card, onSaved = { keep.note(it) })
             KeepOverlay(keep)
+            // One app-wide soft red bloom wave: pre-rendered WebP, draw-phase scale & alpha only,
+            // never blocks touches, and removed from composition the moment it finishes.
+            if (bloomWave.active) BloomWaveOverlay(bloomWave, fallbackCenter = Offset(screenWidth * 0.5f, screen * 0.30f))
         }
+    }
+}
+
+/** Draw-phase state for the single app-wide bloom wave driven by Home's intro video. */
+class BloomWaveHost {
+    var active by mutableStateOf(false)
+    var center by mutableStateOf(Offset.Unspecified)
+    var scale by mutableFloatStateOf(0.1f)
+    var alpha by mutableFloatStateOf(0f)
+}
+
+val LocalBloomWave = androidx.compose.runtime.staticCompositionLocalOf<BloomWaveHost?> { null }
+
+@Composable
+private fun BloomWaveOverlay(host: BloomWaveHost, fallbackCenter: Offset) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val waveBitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, context) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                android.graphics.BitmapFactory.decodeResource(
+                    context.resources,
+                    app.aether.R.drawable.bloom_wave_glow,
+                )?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bmp = waveBitmap ?: return
+    val baseSizeDp = 360.dp
+    val baseHalfPx = with(density) { (baseSizeDp / 2f).toPx() }
+    Box(Modifier.fillMaxSize()) {
+        androidx.compose.foundation.Image(
+            bitmap = bmp,
+            contentDescription = null,
+            modifier = Modifier
+                .size(baseSizeDp)
+                .graphicsLayer {
+                    val c = if (host.center != Offset.Unspecified) host.center else fallbackCenter
+                    translationX = c.x - baseHalfPx
+                    translationY = c.y - baseHalfPx
+                    scaleX = host.scale
+                    scaleY = host.scale
+                    alpha = host.alpha
+                },
+        )
     }
 }
 
