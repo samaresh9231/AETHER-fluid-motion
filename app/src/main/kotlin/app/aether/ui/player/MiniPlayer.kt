@@ -1,5 +1,10 @@
 package app.aether.ui.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.geometry.CornerRadius
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -173,6 +178,8 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
         0f
     }
 
+    val plasma = if (face) Modifier else rememberPlasmaRing(track.id, state.isPlaying, reduceMotion)
+
     Box(
         modifier
             .fillMaxWidth()
@@ -203,6 +210,8 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                             )
                         }
                     }
+                    // Plasma ring, drawn over and around the pill; takes no touches.
+                    .then(plasma)
                     .anchor(actions.anchors, PillKey)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artistLine}. Open" }
                     .liquidGlass(Corners.Pill, GlassWeight.Control, liquid)
@@ -1061,3 +1070,95 @@ private fun miniHsvToColor(h: Float, s: Float, v: Float): Color {
         alpha = 1f,
     )
 }
+
+/** The AETHER plasma ring: ignites on each new song, flows while playing, rests when paused. */
+@Composable
+private fun rememberPlasmaRing(trackId: Any, playing: Boolean, reduce: Boolean): Modifier {
+    val energy by animateFloatAsState(if (playing) 1f else 0.35f, tween(650, easing = FastOutSlowInEasing), label = "plasma")
+    val sweep = remember { Animatable(1f) }
+    LaunchedEffect(trackId, reduce) {
+        if (reduce) sweep.snapTo(1f) else {
+            sweep.snapTo(0.05f)
+            sweep.animateTo(1f, tween(1650, easing = FastOutSlowInEasing))
+        }
+    }
+    val time = remember { mutableFloatStateOf(0f) }
+    // No frames are requested while paused or with reduced motion.
+    LaunchedEffect(playing, reduce) {
+        var last = 0L
+        while (playing && !reduce) {
+            withFrameNanos { now ->
+                if (last != 0L) time.floatValue += ((now - last) / 1e9f).coerceAtMost(0.05f)
+                last = now
+            }
+        }
+    }
+    val shader = remember { if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(PLASMA_RING_AGSL) }.getOrNull() else null }
+    return Modifier.drawWithContent {
+        drawContent()
+        if (Build.VERSION.SDK_INT >= 33 && shader != null) {
+            val pad = 20.dp.toPx()
+            inset(-pad) {
+                shader.setFloatUniform("uResolution", size.width, size.height)
+                shader.setFloatUniform("uTime", time.floatValue)
+                shader.setFloatUniform("uSweep", sweep.value)
+                shader.setFloatUniform("uEnergy", energy)
+                shader.setFloatUniform("uPadding", pad)
+                shader.setFloatUniform("uDensity", density)
+                drawRect(ShaderBrush(shader))
+            }
+        } else {
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(Color(0xFFFF3D00), Color(0xFF651FFF))),
+                cornerRadius = CornerRadius(size.height / 2f),
+                alpha = 0.8f * energy * sweep.value,
+                style = Stroke(1.8.dp.toPx()),
+            )
+        }
+    }
+}
+
+private const val PLASMA_RING_AGSL = """
+uniform float2 uResolution;
+uniform float uTime;
+uniform float uSweep;
+uniform float uEnergy;
+uniform float uPadding;
+uniform float uDensity;
+
+float ring(float2 p, float2 b, float t) {
+    float m = min(b.x, b.y);
+    float a = atan(p.y / b.y, p.x / b.x);
+    float2 q = abs(p) - b + float2(m);
+    float d = min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - m;
+    float wave = cos(4.0 * a + t * 0.9) * 0.06 + sin(2.0 * a - t * 0.6) * 0.035 + sin(3.0 * a + t * 1.4) * 0.025;
+    return d + wave * m * (0.3 + 0.5 * uEnergy);
+}
+
+half4 main(float2 fragCoord) {
+    float2 c = uResolution * 0.5;
+    float2 p = fragCoord - c;
+    float d = ring(p, c - float2(uPadding), uTime);
+    float px = max(uDensity, 1.0);
+    float top = atan(p.x, -p.y);
+    float n = fract(top / 6.2831853 + 1.0);
+    float behind = fract(uSweep - n + 1.0);
+    float arc = mix(0.18, 1.0, uSweep);
+    float mask = uSweep < 0.999 ? (1.0 - smoothstep(arc - 0.04, arc + 0.08, behind)) * smoothstep(0.0, 0.06, behind) : 1.0;
+    float warm = 0.5 + 0.5 * sin(top - uTime * 0.95 + 0.45 * sin(top * 2.0 + uTime * 0.65));
+    float split = (1.65 + 0.55 * sin(top * 2.0 - uTime * 2.2)) * px * cos(top - uTime * 0.8) * 0.55;
+    float3 fire = mix(float3(0.88, 0.11, 0.02), float3(1.0, 0.44, 0.08), warm);
+    float3 cobalt = mix(float3(0.13, 0.15, 0.68), float3(0.44, 0.41, 1.0), 1.0 - warm);
+    float3 light = fire * exp(-abs(d + split) / (1.15 * px)) * (0.75 + 0.75 * warm)
+        + cobalt * exp(-abs(d - split) / (1.25 * px)) * (1.5 - 0.75 * warm)
+        + float3(1.0, 0.94, 0.85) * exp(-abs(d) / (0.72 * px)) * 0.5;
+    light += mix(cobalt, fire, smoothstep(0.2, 0.8, warm)) * (exp(-abs(d) / (6.0 * px)) * 0.4 + exp(-abs(d) / (13.0 * px)) * 0.25);
+    // Dimmed inside the pill so the title and buttons stay readable.
+    light *= mix(0.25, 1.0, smoothstep(-10.0 * px, 0.0, d)) * (0.55 + 0.65 * uEnergy) * mask;
+    // Fades out before the edge of the drawn area.
+    light *= 1.0 - smoothstep(uPadding * 0.5, uPadding * 0.95, d);
+    light = light / (1.0 + 0.35 * light);
+    float alpha = clamp(max(light.r, max(light.g, light.b)) * 1.15, 0.0, 1.0);
+    return half4(min(light, float3(alpha)), alpha);
+}
+"""
