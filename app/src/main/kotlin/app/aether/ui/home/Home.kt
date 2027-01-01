@@ -9,6 +9,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.view.TextureView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -121,17 +125,21 @@ import app.aether.ui.common.rememberPageListState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-// Native bloom.mp4 dimensions (720x1280, ~4.4 s, red flower).
-private const val BloomWidth = 720f
-private const val BloomHeight = 1280f
+// Both bloom.mp4 (4.4 s) and bloom_loop.mp4 (4.96 s) share the same 720x1280 framing.
+private const val VideoWidth = 720f
+private const val VideoHeight = 1280f
 private const val BloomFallbackDurationMs = 4_400L
+
+// Hand-off from bloom.mp4 into bloom_loop.mp4.
+private const val LoopPreloadAtMs = 2_400L
+private const val LoopStartOffsetMs = 3_340L
+private const val CrossfadeMs = 500
 
 // App-wide wave window synced directly to bloom.mp4's playback position.
 private const val WaveStartMs = 1_500L
@@ -294,7 +302,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun createBloomPlayer(context: Context): ExoPlayer =
+private fun createMutedRawPlayer(context: Context, rawRes: Int, repeat: Boolean, startAtMs: Long = 0L): ExoPlayer =
     ExoPlayer.Builder(context).build().apply {
         setAudioAttributes(
             AudioAttributes.Builder()
@@ -306,9 +314,10 @@ private fun createBloomPlayer(context: Context): ExoPlayer =
         trackSelectionParameters = trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
             .build()
-        setMediaItem(MediaItem.fromUri("android.resource://${context.packageName}/${R.raw.bloom}"))
-        repeatMode = Player.REPEAT_MODE_OFF
+        setMediaItem(MediaItem.fromUri("android.resource://${context.packageName}/$rawRes"))
+        repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         volume = 0f
+        if (startAtMs > 0L) seekTo(startAtMs)
         prepare()
     }
 
@@ -321,8 +330,6 @@ private fun buildFeatheredGradientStrip(height: Int = 256): ImageBitmap {
     val pixels = IntArray(width * height)
     for (y in 0 until height) {
         val v = y.toFloat() / (height - 1).coerceAtLeast(1)
-        // Profile: 0..0.18 ramps #000000 -> #2C0A0E -> #881119(25%), 0.18..0.68 subtle maroon wash,
-        // 0.68..1.0 feathers smoothly through #2C0A0E to #000000.
         val strength = when {
             v < 0.20f -> smooth01(v / 0.20f)
             v <= 0.66f -> 1f
@@ -343,10 +350,8 @@ private fun buildFeatheredGradientStrip(height: Int = 256): ImageBitmap {
         } else {
             lerpF(0x0E.toFloat(), 0x19 * 0.25f + 0x0E * 0.75f, (strength - 0.45f) / 0.55f)
         }
-        // Alpha peaks at 1.0 over the gradient strip, feathering softly to 0 at both extremes.
         val alpha = (strength * 255f).roundToInt().coerceIn(0, 255)
         for (x in 0 until width) {
-            // Subtle deterministic dither so 8-bit transitions never band.
             val hash = (((x * 374761393) + (y * 668265263)) xor ((y * 1274126177))) and 0xFF
             val dither = (hash / 255f - 0.5f) * 1.4f
             val r = (rBase + dither).roundToInt().coerceIn(0, 255)
@@ -367,12 +372,14 @@ private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t.coerceI
 
 /**
  * The front page's masthead:
- * - Plays bloom.mp4 once on fresh launch or return after ON_STOP (driven by [reopenTick]).
- * - When finished, swaps seamlessly (no black flash) to the build-time extracted last-frame WebP
- *   (`R.drawable.bloom_last_frame`) and immediately releases ExoPlayer so zero players stay alive.
- * - Syncs one app-wide soft red wave (`LocalBloomWave`) to bloom.mp4's position (1.5s -> 3.5s).
+ * - On fresh launch or return after ON_STOP (driven by [reopenTick]): plays bloom.mp4 once,
+ *   preloads bloom_loop.mp4 seeked to 3.34 s before bloom ends, crossfades smoothly over 500 ms
+ *   starting 500 ms before the end with no black frame or position jump, then releases bloomPlayer
+ *   so only bloom_loop.mp4 stays alive looping from 0 s forever.
+ * - Keeps the same crop, scale, and position for both 720x1280 clips (aligned flower centers).
+ * - Syncs one app-wide soft red wave (`LocalBloomWave`) to bloom.mp4's position (1.5 s -> 3.5 s).
  * - Keeps a permanent, static, dithered red-maroon gradient feathered 120 dp past top & bottom.
- * - With Reduce Motion on, shows the last-frame WebP only, with no player and no wave.
+ * - With Reduce Motion on, shows the last-frame WebP still only, with no players and no wave.
  */
 @Composable
 private fun Masthead(
@@ -388,8 +395,12 @@ private fun Masthead(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resumed by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
 
-    // Pre-decode the exact last frame WebP off the main thread.
-    val lastFrame by produceState<ImageBitmap?>(null, context) {
+    // Only decoded and used when Reduce Motion is enabled.
+    val reduceFrame by produceState<ImageBitmap?>(null, reduce, context) {
+        if (!reduce) {
+            value = null
+            return@produceState
+        }
         value = withContext(Dispatchers.Default) {
             runCatching {
                 BitmapFactory.decodeResource(context.resources, R.drawable.bloom_last_frame)?.asImageBitmap()
@@ -402,79 +413,121 @@ private fun Masthead(
         value = withContext(Dispatchers.Default) { buildFeatheredGradientStrip() }
     }
 
-    val startSettled = reduce || reopenTick < 0
-    var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
-    var showPhoto by remember { mutableStateOf(startSettled) }
-    var showVideo by remember { mutableStateOf(!startSettled) }
+    var bloomPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var loopPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var showBloom by remember { mutableStateOf(false) }
+    var showLoop by remember { mutableStateOf(false) }
+    val bloomAlpha = remember { Animatable(0f) }
+    val loopAlpha = remember { Animatable(0f) }
 
     val shouldPlay = !reduce && onScreen() && !roomsHidden() && resumed.isAtLeast(Lifecycle.State.RESUMED)
 
-    // Ensure any active ExoPlayer is always paused when backgrounded/hidden and released on dispose.
-    DisposableEffect(activePlayer, lifecycle) {
-        val player = activePlayer
-        val observer = if (player != null) {
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
-                        if (!reduce && onScreen() && !roomsHidden()) player.playWhenReady = true
-                    }
-                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                        player.playWhenReady = false
-                    }
-                    else -> Unit
+    // Keep whichever player(s) are alive strictly paused when off screen, covered, or backgrounded.
+    DisposableEffect(bloomPlayer, loopPlayer, lifecycle, reduce) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                    val active = !reduce && onScreen() && !roomsHidden()
+                    bloomPlayer?.playWhenReady = active && showBloom
+                    loopPlayer?.playWhenReady = active && showLoop
                 }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    bloomPlayer?.playWhenReady = false
+                    loopPlayer?.playWhenReady = false
+                }
+                else -> Unit
             }
-        } else null
-        if (observer != null) lifecycle.addObserver(observer)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    // Ensure players are always released when Masthead leaves composition.
+    DisposableEffect(Unit) {
         onDispose {
-            if (observer != null) lifecycle.removeObserver(observer)
-            player?.release()
+            bloomPlayer?.release()
+            loopPlayer?.release()
+            bloomPlayer = null
+            loopPlayer = null
         }
     }
 
-    // React to scrolling off screen or Now Playing opening while the intro is playing.
-    LaunchedEffect(activePlayer, shouldPlay) {
-        activePlayer?.playWhenReady = shouldPlay
+    // React immediately when scrolling off screen or when Now Playing opens/closes.
+    LaunchedEffect(bloomPlayer, loopPlayer, shouldPlay, showBloom, showLoop) {
+        bloomPlayer?.playWhenReady = shouldPlay && showBloom
+        loopPlayer?.playWhenReady = shouldPlay && showLoop
     }
 
-    // Main intro coordinator: creates a fresh player on each open, syncs the single wave to
-    // bloom.mp4 position (1.5s -> 3.5s), swaps to the WebP photo with no black flash, and releases
-    // ExoPlayer completely so nothing stays alive after the intro finishes.
+    // Main playback coordinator:
+    // - Reduce Motion: release any players, show still WebP only, no wave.
+    // - Rotation (reopenTick < 0): skip bloom replay, keep only bloom_loop.mp4 playing.
+    // - Fresh launch / reopen after ON_STOP: play bloom.mp4 once -> preload bloom_loop at 3.34 s
+    //   -> 500 ms crossfade starting 500 ms before bloom ends -> release bloomPlayer.
     LaunchedEffect(reopenTick, reduce) {
-        // Always clean up any previous player or wave first.
-        activePlayer?.release()
-        activePlayer = null
+        bloomPlayer?.release()
+        bloomPlayer = null
         bloomWave?.active = false
         bloomWave?.alpha = 0f
 
-        if (reduce || reopenTick < 0) {
-            showPhoto = true
-            showVideo = false
+        if (reduce) {
+            loopPlayer?.release()
+            loopPlayer = null
+            showBloom = false
+            showLoop = false
+            bloomAlpha.snapTo(0f)
+            loopAlpha.snapTo(0f)
             return@LaunchedEffect
         }
 
-        onIntroStarted()
-        showVideo = true
-        showPhoto = false
+        if (reopenTick < 0) {
+            // Rotation: jump straight to bloom_loop.mp4 without replaying bloom or wave.
+            val loop = loopPlayer ?: createMutedRawPlayer(context, R.raw.bloom_loop, repeat = true, startAtMs = 0L).also {
+                loopPlayer = it
+            }
+            showBloom = false
+            showLoop = true
+            bloomAlpha.snapTo(0f)
+            loopAlpha.snapTo(1f)
+            loop.playWhenReady = !reduce && onScreen() && !roomsHidden() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            return@LaunchedEffect
+        }
 
-        val player = createBloomPlayer(context)
-        var ended = false
-        val listener = object : Player.Listener {
+        // Fresh launch or reopen after ON_STOP: release any old loop player so only bloom runs initially.
+        loopPlayer?.release()
+        loopPlayer = null
+        onIntroStarted()
+
+        val bloom = createMutedRawPlayer(context, R.raw.bloom, repeat = false, startAtMs = 0L)
+        var bloomEnded = false
+        var bloomFirstFrame = false
+        val bloomListener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { bloomFirstFrame = true }
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) ended = true
+                if (state == Player.STATE_ENDED) bloomEnded = true
             }
         }
-        player.addListener(listener)
-        activePlayer = player
-        player.playWhenReady = !reduce && onScreen() && !roomsHidden() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        bloom.addListener(bloomListener)
+        bloomPlayer = bloom
+        showBloom = true
+        showLoop = false
+        bloomAlpha.snapTo(1f)
+        loopAlpha.snapTo(0f)
+        bloom.playWhenReady = !reduce && onScreen() && !roomsHidden() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
-        // Wait for bloom to finish while driving the single app-wide wave in draw phase.
-        val startedAtMs = SystemClock.elapsedRealtime()
+        // Wait briefly for bloom's first frame (max 450 ms) so there's no flash.
+        withTimeoutOrNull(450L) { snapshotFlow { bloomFirstFrame }.first { it } }
+
+        var preloadedLoop: ExoPlayer? = null
+        var loopFirstFrame = false
+        var loopListener: Player.Listener? = null
         var waveDone = false
-        while (!ended) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            val dur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: BloomFallbackDurationMs
+        val startedAtMs = SystemClock.elapsedRealtime()
 
+        while (!bloomEnded) {
+            val pos = bloom.currentPosition.coerceAtLeast(0L)
+            val dur = bloom.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: BloomFallbackDurationMs
+
+            // Drive the single app-wide wave strictly in draw phase (1.5 s -> 2.6 s peak -> 3.5 s).
             if (bloomWave != null && !waveDone) {
                 when {
                     pos < WaveStartMs -> {
@@ -504,30 +557,62 @@ private fun Masthead(
                 }
             }
 
-            if (pos >= dur - 60L) break
-            // Safety cap if the decoder stalls so the photo always shows cleanly.
-            if (SystemClock.elapsedRealtime() - startedAtMs > BloomFallbackDurationMs + 2_500L && player.playbackState == Player.STATE_ENDED) break
+            // Preload bloom_loop.mp4 seeked to 3.34 s before bloom ends.
+            if (preloadedLoop == null && pos >= LoopPreloadAtMs) {
+                val loop = createMutedRawPlayer(context, R.raw.bloom_loop, repeat = true, startAtMs = LoopStartOffsetMs)
+                val listener = object : Player.Listener {
+                    override fun onRenderedFirstFrame() { loopFirstFrame = true }
+                }
+                loop.addListener(listener)
+                preloadedLoop = loop
+                loopListener = listener
+                loopPlayer = loop
+                // Pause right after preparing so it holds its exact 3.34 s frame until crossfade begins.
+                loop.playWhenReady = false
+            }
+
+            // Begin 500 ms crossfade 500 ms before bloom ends.
+            val triggerAt = (dur - CrossfadeMs).coerceAtLeast(100L)
+            if (pos >= triggerAt) break
+            if (SystemClock.elapsedRealtime() - startedAtMs > BloomFallbackDurationMs + 2_500L && bloom.playbackState == Player.STATE_ENDED) break
             delay(16L)
         }
 
-        // Remove the wave overlay completely once finished.
+        // Ensure wave is gone once intro reaches the crossfade tail.
         if (bloomWave != null) {
             bloomWave.active = false
             bloomWave.alpha = 0f
         }
 
-        // Swap to the exact build-time last-frame WebP beneath/over the video with zero black flash.
-        if (lastFrame == null) {
-            withTimeoutOrNull(300L) { snapshotFlow { lastFrame != null }.first { it } }
+        // Ensure bloom_loop player exists even if bloom ended early.
+        val loop = preloadedLoop ?: createMutedRawPlayer(context, R.raw.bloom_loop, repeat = true, startAtMs = LoopStartOffsetMs).also {
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() { loopFirstFrame = true }
+            }
+            it.addListener(listener)
+            loopListener = listener
+            loopPlayer = it
         }
-        showPhoto = true
-        // Wait two frames so the photo Image is definitely drawn before releasing the TextureView player.
-        withFrameNanos { }
-        withFrameNanos { }
-        showVideo = false
-        player.removeListener(listener)
-        player.release()
-        if (activePlayer === player) activePlayer = null
+
+        showLoop = true
+        loop.playWhenReady = !reduce && onScreen() && !roomsHidden() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        // Wait briefly for loop's first rendered frame so there is no black flash during crossfade.
+        if (!loopFirstFrame) {
+            withTimeoutOrNull(450L) { snapshotFlow { loopFirstFrame }.first { it } }
+        }
+
+        // 500 ms crossfade from bloom.mp4 into bloom_loop.mp4 (starting at 3.34 s).
+        launch {
+            loopAlpha.animateTo(1f, tween(CrossfadeMs, easing = FastOutSlowInEasing))
+        }
+        bloomAlpha.animateTo(0f, tween(CrossfadeMs, easing = LinearEasing))
+
+        // Release bloom player immediately after crossfade so only one player remains active.
+        showBloom = false
+        bloom.removeListener(bloomListener)
+        bloom.release()
+        if (bloomPlayer === bloom) bloomPlayer = null
+        loopListener?.let { loop.removeListener(it) }
     }
 
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -544,14 +629,14 @@ private fun Masthead(
                     val pos = coords.positionInRoot()
                     val w = coords.size.width.toFloat()
                     val h = coords.size.height.toFloat()
-                    // Heart of the glowing flower in bloom_last_frame.webp is around (0.50, 0.45).
-                    bloomWave.center = Offset(pos.x + w * 0.5f, pos.y + h * 0.45f)
+                    // Glowing heart of the flower in both bloom & bloom_loop (~0.517, 0.479).
+                    bloomWave.center = Offset(pos.x + w * 0.517f, pos.y + h * 0.479f)
                 }
             },
     ) {
         val boxW = maxWidth
         val boxH = maxHeight
-        val scale = max(boxW.value / BloomWidth, boxH.value / BloomHeight)
+        val scale = max(boxW.value / VideoWidth, boxH.value / VideoHeight)
 
         // Permanent static red-maroon feathered gradient extending 120 dp past top & bottom.
         // Drawn once from a small dithered bitmap: scrolls with Masthead, never blocks touches,
@@ -577,22 +662,10 @@ private fun Masthead(
             )
         }
 
-        // Clipped video/photo stage so only the permanent soft gradient feathers outside Masthead.
+        // Clipped video/still stage with identical crop, scale, and position for both clips.
         Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
-            // 1) bloom.mp4 TextureView (only mounted while playing).
-            val player = activePlayer
-            if (showVideo && player != null) {
-                AndroidView(
-                    factory = { c ->
-                        TextureView(c).also { player.setVideoTextureView(it) }
-                    },
-                    modifier = Modifier.requiredSize((BloomWidth * scale).dp, (BloomHeight * scale).dp),
-                )
-            }
-
-            // 2) Exact build-time last-frame WebP shown after bloom ends and for Reduce Motion.
-            if (showPhoto) {
-                lastFrame?.let { bmp ->
+            if (reduce) {
+                reduceFrame?.let { bmp ->
                     Image(
                         bitmap = bmp,
                         contentDescription = null,
@@ -600,9 +673,41 @@ private fun Masthead(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            } else {
+                // 1) bloom_loop.mp4 underneath (fades in during the 500 ms crossfade).
+                val lp = loopPlayer
+                if (showLoop && lp != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = loopAlpha.value },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            factory = { c -> TextureView(c).also { lp.setVideoTextureView(it) } },
+                            modifier = Modifier.requiredSize((VideoWidth * scale).dp, (VideoHeight * scale).dp),
+                        )
+                    }
+                }
+
+                // 2) bloom.mp4 on top (plays once, fades out over 500 ms, then released).
+                val bp = bloomPlayer
+                if (showBloom && bp != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = bloomAlpha.value },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            factory = { c -> TextureView(c).also { bp.setVideoTextureView(it) } },
+                            modifier = Modifier.requiredSize((VideoWidth * scale).dp, (VideoHeight * scale).dp),
+                        )
+                    }
+                }
             }
 
-            // Soft edge vignette fading the video/photo cleanly to black at the bottom so text pops.
+            // Soft edge vignette fading cleanly to black at the bottom so "Listen" & byline pop.
             Box(
                 Modifier
                     .fillMaxSize()
