@@ -131,14 +131,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-// Both bloom.mp4 (4.4 s) and bloom_loop.mp4 (4.96 s) share the same 720x1280 framing.
+// Both bloom.mp4 (4.4 s) and bloom_loop.mp4 (4.38 s) share the same 720x1280 framing.
 private const val VideoWidth = 720f
 private const val VideoHeight = 1280f
 private const val BloomFallbackDurationMs = 4_400L
 
 // Hand-off from bloom.mp4 into bloom_loop.mp4.
 private const val LoopPreloadAtMs = 2_400L
-private const val LoopStartOffsetMs = 3_340L
+private const val LoopStartOffsetMs = 2_753L
 private const val CrossfadeMs = 500
 
 // App-wide wave window synced directly to bloom.mp4's playback position.
@@ -373,7 +373,7 @@ private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t.coerceI
 /**
  * The front page's masthead:
  * - On fresh launch or return after ON_STOP (driven by [reopenTick]): plays bloom.mp4 once,
- *   preloads bloom_loop.mp4 seeked to 3.34 s before bloom ends, crossfades smoothly over 500 ms
+ *   preloads bloom_loop.mp4 seeked to 2.75 s before bloom ends, crossfades smoothly over 500 ms
  *   starting 500 ms before the end with no black frame or position jump, then releases bloomPlayer
  *   so only bloom_loop.mp4 stays alive looping from 0 s forever.
  * - Keeps the same crop, scale, and position for both 720x1280 clips (aligned flower centers).
@@ -461,7 +461,7 @@ private fun Masthead(
     // Main playback coordinator:
     // - Reduce Motion: release any players, show still WebP only, no wave.
     // - Rotation (reopenTick < 0): skip bloom replay, keep only bloom_loop.mp4 playing.
-    // - Fresh launch / reopen after ON_STOP: play bloom.mp4 once -> preload bloom_loop at 3.34 s
+    // - Fresh launch / reopen after ON_STOP: play bloom.mp4 once -> preload bloom_loop at 2.75 s
     //   -> 500 ms crossfade starting 500 ms before bloom ends -> release bloomPlayer.
     LaunchedEffect(reopenTick, reduce) {
         bloomPlayer?.release()
@@ -557,7 +557,7 @@ private fun Masthead(
                 }
             }
 
-            // Preload bloom_loop.mp4 seeked to 3.34 s before bloom ends.
+            // Preload bloom_loop.mp4 seeked to 2.75 s before bloom ends.
             if (preloadedLoop == null && pos >= LoopPreloadAtMs) {
                 val loop = createMutedRawPlayer(context, R.raw.bloom_loop, repeat = true, startAtMs = LoopStartOffsetMs)
                 val listener = object : Player.Listener {
@@ -567,7 +567,7 @@ private fun Masthead(
                 preloadedLoop = loop
                 loopListener = listener
                 loopPlayer = loop
-                // Pause right after preparing so it holds its exact 3.34 s frame until crossfade begins.
+                // Pause right after preparing so it holds its exact 2.75 s frame until crossfade begins.
                 loop.playWhenReady = false
             }
 
@@ -601,7 +601,7 @@ private fun Masthead(
             withTimeoutOrNull(450L) { snapshotFlow { loopFirstFrame }.first { it } }
         }
 
-        // 500 ms crossfade from bloom.mp4 into bloom_loop.mp4 (starting at 3.34 s).
+        // 500 ms crossfade from bloom.mp4 into bloom_loop.mp4 (starting at 2.75 s).
         launch {
             loopAlpha.animateTo(1f, tween(CrossfadeMs, easing = FastOutSlowInEasing))
         }
