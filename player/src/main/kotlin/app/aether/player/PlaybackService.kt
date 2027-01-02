@@ -937,13 +937,12 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val base = super.onConnect(session, controller)
+            val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
             val commands = base.availableSessionCommands.buildUpon()
                 .add(androidx.media3.session.SessionCommand(ACTION_SPATIAL_RECENTER, Bundle.EMPTY))
                 .build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(commands)
-                .setAvailablePlayerCommands(base.availablePlayerCommands)
                 .build()
         }
 
