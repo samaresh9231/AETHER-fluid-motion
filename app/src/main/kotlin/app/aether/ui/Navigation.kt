@@ -36,6 +36,7 @@ sealed interface Route {
     data object Moods : Route { override val key = "moods" }
     data object Settings : Route { override val key = "settings" }
     data object Equaliser : Route { override val key = "equaliser" }
+    data object HaloKeys : Route { override val key = "halo-keys" }
 
     /** Offline music as a playlist; with a [path], one of the phone's folders inside it. */
     data class OnThisPhone(val path: String = "") : Route { override val key = "phone:$path" }

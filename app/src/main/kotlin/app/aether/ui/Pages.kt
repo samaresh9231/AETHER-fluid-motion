@@ -494,6 +494,7 @@ private fun Screen(route: Route) {
         Route.Moods -> MoodsScreen()
         Route.Settings -> SettingsScreen()
         Route.Equaliser -> app.aether.ui.settings.EqualiserScreen()
+        Route.HaloKeys -> app.aether.ui.settings.HaloKeysScreen()
         is Route.OnThisPhone -> app.aether.ui.library.OnThisPhoneScreen(route.path)
         Route.Kept -> app.aether.ui.library.KeptScreen()
         is Route.OfflineAlbum -> app.aether.ui.library.OfflineAlbumScreen(route.album)

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -457,7 +458,13 @@ fun SettingsScreen() {
         item {
             Section("XI", "About") {
                 Spacer(Modifier.height(16.dp))
-                Txt("VoidBeat ${container.updates.version}", Type.TitleSmall)
+                // Hold the version for the hidden Halo key finder.
+                val nav = LocalActions.current.nav
+                Txt(
+                    "VoidBeat ${container.updates.version}",
+                    Type.TitleSmall,
+                    Modifier.combinedClickable(interactionSource = null, indication = null, onLongClick = { nav.open(Route.HaloKeys) }, onClick = {}),
+                )
                 // What went wrong last time AETHER closed by itself: kept on the phone, sent only if you send it.
                 var crash by remember { mutableStateOf(app.aether.CrashNote.read(context)) }
                 crash?.let { note ->
