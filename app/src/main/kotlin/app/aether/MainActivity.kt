@@ -1,5 +1,6 @@
 package app.aether
 
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
@@ -171,9 +172,24 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_NOW_PLAYING, false) == true) NowPlayingAsked.value = true
         val audio = getSystemService(AudioManager::class.java)
         setContent {
+            val reducePref by container.settings.reduceMotion.collectAsStateWithLifecycle()
+            // The speaker needs Android 13's shaders and moves a lot; otherwise the rings stay.
+            val speaker = Build.VERSION.SDK_INT >= 33 && !reducePref && !systemReducesMotion
+            var glass: Modifier = Modifier
+            if (Build.VERSION.SDK_INT >= 33 && speaker) {
+                LaunchedEffect(volume.touches) {
+                    if (volume.shown) {
+                        delay(1_800)
+                        volume.shown = false
+                    }
+                }
+                glass = speakerGlass(volume.shown, volume.level.toFloat() / volume.max) { container.playback.positionNow() }
+            }
             Box(Modifier.fillMaxSize()) {
-                AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome)
-                VolumeRings(container, volume, audio, systemReducesMotion)
+                Box(Modifier.fillMaxSize().then(glass)) {
+                    AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome)
+                }
+                if (!speaker) VolumeRings(container, volume, audio, systemReducesMotion)
             }
         }
         // Full screen (PODIUM's D-85): Android's bars hidden while the setting is on; a swipe from the
