@@ -301,7 +301,7 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch { env.bitPerfect.collect { BitPerfectOutput.refreshReady(this@PlaybackService) } }
         scope.launch { env.spatialAudio.collect { spatialTracker.setSettingEnabled(it) } }
-        scope.launch { CastController.state.collect { spatialTracker.setCasting(it.connected || cast.active) } }
+        scope.launch { CastController.state.collect { spatialTracker.setCasting(it.casting || cast.active) } }
         scope.launch {
             env.equaliser.collect {
                 active.equaliser.update(it)
