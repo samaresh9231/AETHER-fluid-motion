@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import app.aether.player.cast.CastPlayback
@@ -43,6 +44,35 @@ internal class SessionPlayer(player: Player, private val cast: CastPlayback) : F
     override fun removeListener(listener: Player.Listener) {
         listeners -= listener
         super.removeListener(listener)
+    }
+
+    /** The line shown in the artist's place, and the song it belongs to. */
+    private var lyric: Pair<String, String>? = null
+    val hasLyric: Boolean get() = lyric != null
+    var announcing = false
+        private set
+
+    // Only the session's metadata carries the line: the queue's items, which the screens read, don't.
+    override fun getMediaMetadata(): MediaMetadata {
+        val own = super.getMediaMetadata()
+        val line = lyric?.takeIf { it.first == currentMediaItem?.mediaId } ?: return own
+        return own.buildUpon().setArtist(line.second).build()
+    }
+
+    fun showLyric(songId: String?, text: String?) {
+        val next = if (songId != null && text != null) songId to text else null
+        if (next == lyric) return
+        lyric = next
+        announceMetadata()
+    }
+
+    fun announceMetadata() {
+        val metadata = getMediaMetadata()
+        val events = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        announcing = true
+        listeners.forEach { it.onMediaMetadataChanged(metadata) }
+        listeners.forEach { it.onEvents(this, events) }
+        announcing = false
     }
 
     override fun getPlayWhenReady() = if (cast.active) cast.playWhenReady else super.getPlayWhenReady()

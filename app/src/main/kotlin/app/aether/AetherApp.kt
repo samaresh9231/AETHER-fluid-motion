@@ -336,6 +336,8 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
     override val automix: StateFlow<Boolean> get() = container.settings.automix
     override val replayGain: StateFlow<Int> get() = container.settings.replayGain
     override val bitPerfect: StateFlow<Boolean> get() = container.settings.bitPerfect
+    override val notificationLyrics: StateFlow<Boolean> get() = container.settings.notificationLyrics
+    override fun lyricCues(track: Track) = notificationCues(container, track)
     override suspend fun suggestionsAfter(track: Track): List<Track> {
         val source = container.sources.of(track.id) ?: return emptyList()
         // Its radio, whatever it was chosen from: what follows a song, not the rest of its list.

@@ -108,6 +108,12 @@ interface PlaybackEnvironment {
     /** Lossless songs to a USB DAC untouched (BitChord's Android 14 bit-perfect output): the listener's choice. */
     val bitPerfect: StateFlow<Boolean> get() = AutomixOff
 
+    /** The current lyric line in the media notification: the listener's choice, off until asked for. */
+    val notificationLyrics: StateFlow<Boolean> get() = AutomixOff
+
+    /** [track]'s timed lines from what's already on the phone, again as more arrives. Never the network. */
+    fun lyricCues(track: Track): Flow<List<LyricCue>> = emptyFlow()
+
     /** What the song's own catalogue would play after [track] (its radio); empty when it has nothing. */
     suspend fun suggestionsAfter(track: Track): List<Track> = emptyList()
 
@@ -217,6 +223,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var automix: AutomixController
     private lateinit var analyzer: TrackAnalyzer
     private lateinit var automixAudio: AutomixAudio
+    private lateinit var notificationLyrics: NotificationLyrics
 
     override fun onCreate() {
         super.onCreate()
@@ -257,9 +264,14 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(
             androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.aether_mark) },
         )
-        session = MediaLibrarySession.Builder(this, SessionPlayer(player, cast), Callback())
+        val heard = SessionPlayer(player, cast)
+        session = MediaLibrarySession.Builder(this, heard, Callback())
             .apply { env.sessionActivity()?.let { setSessionActivity(it) } }
             .build()
+        // After the session, so its listener hears each change first.
+        notificationLyrics = NotificationLyrics(scope, env.notificationLyrics, env::lyricCues)
+        notificationLyrics.attach(heard)
+        notificationLyrics.start()
         publishWidget()
         CastController.ensureStarted(this)
         CastController.attach(cast)
@@ -529,7 +541,9 @@ class PlaybackService : MediaLibraryService() {
         spare = from
         incoming.addListener(watcher)
         crossfader.adopt(incoming)
-        session?.player = SessionPlayer(incoming, cast)
+        val heard = SessionPlayer(incoming, cast)
+        session?.player = heard
+        notificationLyrics.attach(heard)
         // A blend's incoming song becomes current without the queue moving on by itself, so "sleep after
         // this song" is honoured here too (BitChord's adoptPlayer).
         if (SleepTimer.afterTrack.value) sleepNow()

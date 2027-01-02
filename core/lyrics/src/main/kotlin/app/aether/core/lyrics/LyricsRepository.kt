@@ -2,6 +2,10 @@
 package app.aether.core.lyrics
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -33,6 +37,18 @@ class LyricsRepository(
     private val lock = Mutex()
     private val inFlight = HashMap<String, CompletableDeferred<LyricsResult>>()
 
+    private val _found = MutableStateFlow(0)
+
+    /** Moves on each time new words are kept, for those who only read what's here ([peek]). */
+    val found: StateFlow<Int> = _found.asStateFlow()
+
+    /** What's already kept for [request], formatted for the player. Never asks anyone; reads a file. */
+    fun peek(request: LyricsRequest): LyricsResult.Found? {
+        val entry = cache.read(keyOf(request)) ?: return null
+        val lyrics = entry.lyrics?.takeIf { now() - entry.storedAt < foundTtlMs } ?: return null
+        return LyricsResult.Found(shown(lyrics, request), entry.credit ?: provider.attribution)
+    }
+
     suspend fun lyrics(request: LyricsRequest): LyricsResult {
         val key = keyOf(request)
         cache.read(key)?.let { entry ->
@@ -51,6 +67,7 @@ class LyricsRepository(
                     // The provider's answer is kept as it came; what's shown is formatted for the player.
                     val credit = answer.credit ?: provider.attribution
                     cache.write(key, LyricsCache.Entry(now(), answer.lyrics, credit))
+                    _found.update { it + 1 }
                     LyricsResult.Found(shown(answer.lyrics, request), credit)
                 }
                 ProviderAnswer.NotFound -> {

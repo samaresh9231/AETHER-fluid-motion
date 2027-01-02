@@ -4,7 +4,7 @@ import app.aether.Container
 import app.aether.core.lyrics.Lyrics
 import app.aether.core.lyrics.LyricsFormatter
 import app.aether.core.lyrics.LyricsLine
-import app.aether.core.lyrics.LyricsRequest
+import app.aether.lyricsRequestOf
 import app.aether.core.lyrics.LyricsResult
 import app.aether.core.model.Track
 import app.aether.ui.player.isVideo
@@ -43,7 +43,7 @@ internal suspend fun wordsFor(container: Container, track: Track, own: app.aethe
     if (onPhone) container.localLyrics.of(track)?.let { found ->
         return shape(LyricsFormatter.forPlayback(found.lyrics, track.durationMs, track.title), found.credit)
     }
-    val request = LyricsRequest(key = track.id.toString(), title = track.title, artist = track.artistLine, album = track.album?.title, durationMs = track.durationMs)
+    val request = lyricsRequestOf(track)
     val answer = container.lyrics.lyrics(request)
     // A kept song, offline or unanswered: the words it was kept with.
     if (!onPhone && answer !is LyricsResult.Found) container.localLyrics.of(track)?.let { found ->

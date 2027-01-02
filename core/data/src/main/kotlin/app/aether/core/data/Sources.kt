@@ -400,6 +400,10 @@ class Settings(context: Context) {
     val crossfade: StateFlow<Int> = _crossfade.asStateFlow()
     fun setCrossfade(seconds: Int) { prefs.edit().putInt(CROSSFADE, seconds).apply(); _crossfade.value = seconds }
 
+    private val _notificationLyrics = flag(NOTIFICATION_LYRICS, false)
+    val notificationLyrics: StateFlow<Boolean> = _notificationLyrics.asStateFlow()
+    fun setNotificationLyrics(on: Boolean) = set(NOTIFICATION_LYRICS, on, _notificationLyrics)
+
     private val _automix = flag(AUTOMIX, false)
     /**
      * Automix (BitChord's): each song measured (tempo, beats, phrases, key, voices) and run into the
@@ -495,6 +499,7 @@ class Settings(context: Context) {
         const val CHARTS_COUNTRY = "charts_country"
         const val CROSSFADE = "crossfade"
         const val AUTOMIX = "automix"
+        const val NOTIFICATION_LYRICS = "notification_lyrics"
         const val REPLAY_GAIN = "replay_gain"
         const val BIT_PERFECT = "bit_perfect"
         const val SONG_ORDERS = "song_orders"

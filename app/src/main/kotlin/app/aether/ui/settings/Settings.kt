@@ -108,6 +108,7 @@ fun SettingsScreen() {
     val lyricsStyle by settings.lyricsStyle.collectAsStateWithLifecycle()
     val crossfade by settings.crossfade.collectAsStateWithLifecycle()
     val automix by settings.automix.collectAsStateWithLifecycle()
+    val notificationLyrics by settings.notificationLyrics.collectAsStateWithLifecycle()
     val replayGain by settings.replayGain.collectAsStateWithLifecycle()
     val bitPerfect by settings.bitPerfect.collectAsStateWithLifecycle()
     val fullScreen by settings.fullScreen.collectAsStateWithLifecycle()
@@ -296,6 +297,11 @@ fun SettingsScreen() {
                     "Words in time with the song, word by word where a library has them, from the lyrics libraries below. They're asked together and the best answer is kept; asking sends a song's title, artist, album and length, nothing else. Off, the music service's own words are shown.",
                     timedLyrics,
                 ) { settings.setTimedLyrics(!timedLyrics) }
+                Toggle(
+                    "Lyrics in notification",
+                    "The line being sung shows in the media notification, in place of the artist. It uses timed lyrics already on the phone: a song's own, or ones loaded when you opened its lyrics.",
+                    notificationLyrics,
+                ) { settings.setNotificationLyrics(!notificationLyrics) }
                 if (timedLyrics) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
                         Txt("Libraries", Type.Label, color = Ink.Grey, upper = true)
