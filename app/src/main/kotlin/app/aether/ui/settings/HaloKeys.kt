@@ -42,11 +42,42 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-// A hidden, read-only tool: it never writes a system setting.
+// A hidden tool. The one setting it can write is HaloKey, and only when a button here is pressed.
+
+private const val HaloKey = "tran_led_lighting_setting"
 
 private val Hints = listOf("halo", "light", "led", "ring", "glow", "active")
 private val Plain = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
 private val Lit = Color(0xFFFFC857)
+
+private fun readHalo(context: Context): Result<String?> =
+    runCatching { Settings.Global.getString(context.contentResolver, HaloKey) }
+
+private fun shown(read: Result<String?>) =
+    read.fold({ it ?: "(absent)" }, { "unreadable: ${it.javaClass.name}: ${it.message}" })
+
+/** One write, then a read back, told in full. */
+private fun writeHalo(context: Context, value: Int): String {
+    val wrote = runCatching { Settings.Global.putInt(context.contentResolver, HaloKey, value) }
+    val back = readHalo(context)
+    val error = wrote.exceptionOrNull()
+    val ok = wrote.getOrNull() == true && back.getOrNull() == value.toString()
+    return buildString {
+        appendLine("Attempted: $value")
+        appendLine("Read back: ${shown(back)}")
+        append("Result: ${if (ok) "SUCCESS" else "FAILED"}")
+        when {
+            error != null -> append("\n${error.javaClass.name}: ${error.message}")
+            wrote.getOrNull() == false -> append("\nputInt returned false, with no exception.")
+            !ok -> append("\nputInt returned true, but the value read back differs.")
+        }
+        if (error is SecurityException) {
+            append("\n\nAndroid refused the write. It needs WRITE_SECURE_SETTINGS, granted once from an ADB-level shell ")
+            append("(on-phone: Shizuku with Wireless debugging; no root):\n")
+            append("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
+        }
+    }
+}
 
 private fun matches(name: String) = Hints.any { name.contains(it, ignoreCase = true) }
 
@@ -133,6 +164,15 @@ fun HaloKeysScreen() {
     var b by remember { mutableStateOf(load(context, "b")) }
     var note by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
+    // The value as it was when this screen opened: what Restore writes back.
+    val original = remember { readHalo(context) }
+    var halo by remember { mutableStateOf(original) }
+    var outcome by remember { mutableStateOf("") }
+
+    fun write(value: Int) {
+        outcome = writeHalo(context, value)
+        halo = readHalo(context)
+    }
 
     fun snap(slot: String) {
         scope.launch {
@@ -161,13 +201,31 @@ fun HaloKeysScreen() {
         item {
             Column(side, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Txt("Halo key finder", Type.TitleSmall)
-                Txt("1. Turn Halo ON in phone Settings, come back, take A.\n2. Turn Halo OFF, come back, take B.\nThis only reads.", Type.Body, color = Ink.Grey)
+                Txt("1. Turn Halo ON in phone Settings, come back, take A.\n2. Turn Halo OFF, come back, take B.\nSnapshots only read.", Type.Body, color = Ink.Grey)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassPill("Snapshot A", small = true, onClick = { snap("a") })
                     GlassPill("Snapshot B", small = true, onClick = { snap("b") })
                 }
                 Txt("A: ${stamp(first)}   B: ${stamp(second)}   $note", Plain)
                 problems(first, second).forEach { Txt(it, Plain, color = Lit) }
+            }
+        }
+        item {
+            val restore = original.getOrNull()?.toIntOrNull()
+            Column(side, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Txt("Write test", Type.TitleSmall)
+                Txt("global/$HaloKey\nNow: ${shown(halo)}\nOn opening: ${shown(original)}", Plain)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassPill("Write 1", small = true, onClick = { write(1) })
+                    GlassPill("Write 0", small = true, onClick = { write(0) })
+                    GlassPill("Refresh", small = true, onClick = { halo = readHalo(context) })
+                }
+                if (restore != null) {
+                    GlassPill("Restore original ($restore)", small = true, onClick = { write(restore) })
+                } else {
+                    Txt("No original number was read, so there is nothing to restore.", Plain, color = Ink.Grey)
+                }
+                if (outcome.isNotEmpty()) Txt(outcome, Plain, color = Lit)
             }
         }
         if (first != null && second != null) {

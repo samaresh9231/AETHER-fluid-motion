@@ -33,12 +33,3 @@ jobs:
         with:
           name: aether-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-
-      - name: Build Release APK
-        run: ./gradlew assembleRelease
-
-      - name: Upload Release APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aether-release-apk
-          path: app/build/outputs/apk/release/*.apk
