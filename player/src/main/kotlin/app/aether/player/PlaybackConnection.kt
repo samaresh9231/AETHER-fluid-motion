@@ -180,6 +180,14 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
         }
     }
 
+    /** Asks [PlaybackService] to re-anchor the phone-rotation spatial audio heading straight ahead. */
+    fun recenterSpatial() = with { c ->
+        c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(ACTION_SPATIAL_RECENTER, Bundle.EMPTY),
+            Bundle.EMPTY,
+        )
+    }
+
     // --- State ---
 
     /** Tracks already read from the session, by song, with what they were read from. */

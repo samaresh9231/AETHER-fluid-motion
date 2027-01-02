@@ -40,6 +40,16 @@ internal class OutputRoute(context: Context) {
     @Volatile private var advertisesFloat = false
     @Volatile private var directFloat = false
 
+    /** Current active output route kind (PHONE, WIRED, USB, BLUETOOTH, HDMI, OTHER). */
+    val routeKind: AudioRouting.Kind get() = kind
+
+    /** True when audio is routed to wired, USB, or Bluetooth headphones/earbuds. */
+    fun isHeadphones(): Boolean =
+        kind == AudioRouting.Kind.WIRED || kind == AudioRouting.Kind.USB || kind == AudioRouting.Kind.BLUETOOTH
+
+    /** Invoked on the main thread when the active audio device or its kind changes. */
+    var onRouteChanged: ((AudioRouting.Kind) -> Unit)? = null
+
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refresh()
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
@@ -57,11 +67,17 @@ internal class OutputRoute(context: Context) {
     private fun refresh() {
         val infos = runCatching { audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull() ?: emptyArray()
         val active = AudioRouting.activeOf(infos, null)
+        val previousId = device?.id
+        val previousKind = kind
         device = active
-        kind = active?.let { AudioRouting.kindOf(it.type) } ?: AudioRouting.Kind.PHONE
+        val nextKind = active?.let { AudioRouting.kindOf(it.type) } ?: AudioRouting.Kind.PHONE
+        kind = nextKind
         advertisesFloat = active?.encodings?.contains(AudioFormat.ENCODING_PCM_FLOAT) == true
         // BitChord asks at 48 kHz stereo: what the decoders are told before a song's own rate is known.
         directFloat = DirectAudioProbe.probeDirectSupport(audio, 48_000, 2, active).supportsFloat
+        if (active?.id != previousId || nextKind != previousKind) {
+            onRouteChanged?.invoke(nextKind)
+        }
     }
 
     /** BitChord's `shouldEnableFloatOutput`: whether a decoder may hand over float, and a float track open. */

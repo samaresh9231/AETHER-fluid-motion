@@ -429,6 +429,11 @@ class Settings(context: Context) {
     val bitPerfect: StateFlow<Boolean> = _bitPerfect.asStateFlow()
     fun setBitPerfect(on: Boolean) = set(BIT_PERFECT, on, _bitPerfect)
 
+    private val _spatialAudio = flag(SPATIAL_AUDIO, false)
+    /** Phone-rotation stereo effect using only the phone's game rotation vector sensor. Off by default. */
+    val spatialAudio: StateFlow<Boolean> = _spatialAudio.asStateFlow()
+    fun setSpatialAudio(on: Boolean) = set(SPATIAL_AUDIO, on, _spatialAudio)
+
     private val _chartsCountry = MutableStateFlow(prefs.getString(CHARTS_COUNTRY, null))
     val chartsCountry: StateFlow<String?> = _chartsCountry.asStateFlow()
 
@@ -502,6 +507,7 @@ class Settings(context: Context) {
         const val NOTIFICATION_LYRICS = "notification_lyrics"
         const val REPLAY_GAIN = "replay_gain"
         const val BIT_PERFECT = "bit_perfect"
+        const val SPATIAL_AUDIO = "spatial_audio"
         const val SONG_ORDERS = "song_orders"
         const val FULL_SCREEN = "full_screen"
     }

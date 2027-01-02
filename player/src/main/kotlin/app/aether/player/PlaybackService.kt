@@ -30,6 +30,9 @@ import app.aether.player.audio.DspChain
 import app.aether.player.audio.OutputRoute
 import app.aether.player.audio.ReplayGainProcessor
 import app.aether.player.audio.ReplayGainUtil
+import app.aether.player.audio.SpatialProcessor
+import app.aether.player.audio.SpatialTarget
+import app.aether.player.audio.SpatialTracker
 import app.aether.player.audio.bitperfect.BitPerfectOutput
 import app.aether.player.automix.TransitionFilterProcessor
 import app.aether.player.automix.TransitionFilters
@@ -107,6 +110,9 @@ interface PlaybackEnvironment {
 
     /** Lossless songs to a USB DAC untouched (BitChord's Android 14 bit-perfect output): the listener's choice. */
     val bitPerfect: StateFlow<Boolean> get() = AutomixOff
+
+    /** Phone-rotation stereo spatial effect using only the phone's sensor: the listener's choice, off by default. */
+    val spatialAudio: StateFlow<Boolean> get() = AutomixOff
 
     /** The current lyric line in the media notification: the listener's choice, off until asked for. */
     val notificationLyrics: StateFlow<Boolean> get() = AutomixOff
@@ -224,11 +230,21 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var analyzer: TrackAnalyzer
     private lateinit var automixAudio: AutomixAudio
     private lateinit var notificationLyrics: NotificationLyrics
+    private val spatialTarget = SpatialTarget()
+    private lateinit var spatialTracker: SpatialTracker
 
     override fun onCreate() {
         super.onCreate()
         env = application as PlaybackEnvironment
-        output = OutputRoute(this).also { it.start() }
+        spatialTracker = SpatialTracker(this, spatialTarget)
+        output = OutputRoute(this).also { route ->
+            route.onRouteChanged = {
+                spatialTracker.setHeadphonesConnected(route.isHeadphones(), routeChanged = true)
+            }
+            route.start()
+        }
+        spatialTracker.setHeadphonesConnected(output.isHeadphones(), routeChanged = false)
+        spatialTracker.start()
         // Lossless songs to a USB DAC untouched, while the listener has asked for it (BitChord's).
         BitPerfectOutput.enabled = { env.bitPerfect.value }
         BitPerfectOutput.watch(this)
@@ -279,10 +295,13 @@ class PlaybackService : MediaLibraryService() {
             // Bit-perfect only where the song reached the DAC as it is: BitChord's own measure of it.
             BitPerfectOutput.status.collect { status ->
                 route = Route(status.deviceName.takeIf { status.active }, status.active && status.exact)
+                spatialTracker.setBitPerfectActive(status.active)
                 reportRoute()
             }
         }
         scope.launch { env.bitPerfect.collect { BitPerfectOutput.refreshReady(this@PlaybackService) } }
+        scope.launch { env.spatialAudio.collect { spatialTracker.setSettingEnabled(it) } }
+        scope.launch { CastController.state.collect { spatialTracker.setCasting(it.connected || cast.active) } }
         scope.launch {
             env.equaliser.collect {
                 active.equaliser.update(it)
@@ -405,6 +424,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         LiveLevels.meter = null
         output.stop()
+        spatialTracker.release()
         saveNow()
         widgetShown?.let { if (it.playing) { WidgetState.save(this, it.copy(playing = false)); env.widgetsChanged() } }
         CastController.detach(cast)
@@ -432,7 +452,7 @@ class PlaybackService : MediaLibraryService() {
         val meter = AudioMeter()
         val filter = TransitionFilterProcessor()
         val replayGain = ReplayGainProcessor().also { it.setMode(replayGainMode(env.replayGain.value)) }
-        val dsp = DspChain(equaliser, filter, replayGain, meter)
+        val dsp = DspChain(equaliser, filter, replayGain, meter, SpatialProcessor(spatialTarget))
         val renderers = ShapedRenderers(this, dsp, output, BitPerfectOutput.forContext(this)).setEnableAudioFloatOutput(true)
         val built = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(sources)
@@ -544,6 +564,8 @@ class PlaybackService : MediaLibraryService() {
         val heard = SessionPlayer(incoming, cast)
         session?.player = heard
         notificationLyrics.attach(heard)
+        spatialTracker.setPlaying(incoming.isPlaying)
+        spatialTracker.setCasting(cast.active)
         // A blend's incoming song becomes current without the queue moving on by itself, so "sleep after
         // this song" is honoured here too (BitChord's adoptPlayer).
         if (SleepTimer.afterTrack.value) sleepNow()
@@ -725,7 +747,7 @@ class PlaybackService : MediaLibraryService() {
         this,
         // A filter of its own that nothing moves, so its sound path is the players' own; and no
         // bit-perfect output, which is one stream at a time (crossfades stand down for it anyway).
-        ShapedRenderers(this, DspChain(helperEqualiser, TransitionFilterProcessor(), helperReplayGain, helperMeter), output).setEnableAudioFloatOutput(true),
+        ShapedRenderers(this, DspChain(helperEqualiser, TransitionFilterProcessor(), helperReplayGain, helperMeter, SpatialProcessor(spatialTarget)), output).setEnableAudioFloatOutput(true),
     )
         .setMediaSourceFactory(ChosenSources(this, env, DefaultMediaSourceFactory(audio)))
         .setAudioAttributes(Music, false)
@@ -880,7 +902,10 @@ class PlaybackService : MediaLibraryService() {
                 topUp()
             }
         }
-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveSoon() }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            spatialTracker.setPlaying(isPlaying)
+            if (!isPlaying) saveSoon()
+        }
 
         override fun onPlayerError(error: PlaybackException) {
             val item = player.currentMediaItem ?: return
@@ -904,6 +929,30 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class Callback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val base = super.onConnect(session, controller)
+            val commands = base.availableSessionCommands.buildUpon()
+                .add(androidx.media3.session.SessionCommand(ACTION_SPATIAL_RECENTER, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .setAvailablePlayerCommands(base.availablePlayerCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: androidx.media3.session.SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<androidx.media3.session.SessionResult> {
+            if (customCommand.customAction == ACTION_SPATIAL_RECENTER) {
+                spatialTracker.recenter()
+                return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+
         override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
             Futures.immediateFuture(mediaItems.map { it.playable() }.toMutableList())
 
@@ -993,3 +1042,4 @@ internal data class Route(val device: String?, val bitPerfect: Boolean)
 internal const val EXTRA_OUTPUT = "aether.output"
 internal const val EXTRA_CARRIED = "aether.carried"
 internal const val EXTRA_BIT_PERFECT = "aether.bitPerfect"
+internal const val ACTION_SPATIAL_RECENTER = "app.aether.action.SPATIAL_RECENTER"

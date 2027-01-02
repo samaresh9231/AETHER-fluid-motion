@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -111,6 +112,7 @@ fun SettingsScreen() {
     val notificationLyrics by settings.notificationLyrics.collectAsStateWithLifecycle()
     val replayGain by settings.replayGain.collectAsStateWithLifecycle()
     val bitPerfect by settings.bitPerfect.collectAsStateWithLifecycle()
+    val spatialAudio by settings.spatialAudio.collectAsStateWithLifecycle()
     val fullScreen by settings.fullScreen.collectAsStateWithLifecycle()
     val songVideo by settings.songVideo.collectAsStateWithLifecycle()
     val coverWords by settings.coverWords.collectAsStateWithLifecycle()
@@ -263,6 +265,39 @@ fun SettingsScreen() {
                     "With a USB DAC plugged in, lossless songs go to it untouched, at their own sample rate and bit depth, without Android's mixer. The DAC then sets the volume, so the phone's volume keys may do nothing, and the equaliser, ReplayGain, crossfade and Automix leave those songs alone. Streams, and anything the DAC can't take as it is, play as usual.",
                     bitPerfect,
                 ) { settings.setBitPerfect(!bitPerfect) }
+                val spatialAvailable = remember(context) {
+                    context.getSystemService(android.hardware.SensorManager::class.java)
+                        ?.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR) != null
+                }
+                if (spatialAvailable) {
+                    Toggle(
+                        "Spatial audio (phone motion)",
+                        "Turn the phone and the sound shifts in your headphones. Follows the phone, not your head.",
+                        spatialAudio,
+                    ) { settings.setSpatialAudio(!spatialAudio) }
+                    if (spatialAudio) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Words(
+                                "Recenter",
+                                "Sets the current phone angle as straight ahead.",
+                                Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(18.dp))
+                            GlassPill("Recenter", small = true, onClick = {
+                                container.playback.recenterSpatial()
+                                notes.note("Recentered")
+                            })
+                        }
+                        Rule()
+                    }
+                } else {
+                    Toggle(
+                        "Spatial audio (phone motion)",
+                        "Not available on this phone.",
+                        on = false,
+                        enabled = false,
+                    ) {}
+                }
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
                         "Equaliser",
@@ -615,17 +650,20 @@ private fun Words(title: String, detail: String?, modifier: Modifier = Modifier)
 
 /** On or off: the words, and at the right a switch of the tab bar's glass whose lit drop slides to the choice. */
 @Composable
-private fun Toggle(title: String, detail: String, on: Boolean, onToggle: () -> Unit) {
+private fun Toggle(title: String, detail: String, on: Boolean, enabled: Boolean = true, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (enabled) Modifier else Modifier.padding(0.dp))
             .semantics(mergeDescendants = false) { role = Role.Switch; stateDescription = if (on) "On" else "Off" }
             .padding(vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Words(title, detail, Modifier.weight(1f))
         Spacer(Modifier.width(16.dp))
-        GlassSegments(listOf("Off", "On"), if (on) 1 else 0, { if ((it == 1) != on) onToggle() })
+        Box(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.4f }) {
+            GlassSegments(listOf("Off", "On"), if (on) 1 else 0, { if (enabled && (it == 1) != on) onToggle() })
+        }
     }
     Rule()
 }

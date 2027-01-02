@@ -16,11 +16,12 @@ import app.aether.player.automix.TransitionFilterProcessor
 /**
  * AETHER's processors in their sequence, on [PrecisionAudioSink]'s float blocks:
  *
- * AudioBlock(Float32) -> equaliser -> Automix's filters, echo and blend trim -> ReplayGain -> meter
+ * AudioBlock(Float32) -> equaliser -> Automix's filters, echo and blend trim -> ReplayGain -> meter -> spatial
  *
  * BitChord's order: the listener's equaliser before the transition, which belongs to one handoff and
  * has the last word on it; levelling after both, per sink on purpose, so each side of a blend is
- * levelled for its own song. The meter last, so it hears what's heard.
+ * levelled for its own song. The meter after that, so Automix alignment and visuals are unaffected.
+ * The phone-rotation stereo spatial stage runs last.
  *
  * ## Staying out of the way
  *
@@ -34,6 +35,7 @@ internal class DspChain(
     val transition: TransitionFilterProcessor,
     val replayGain: ReplayGainProcessor,
     val meter: AudioMeter,
+    val spatial: SpatialProcessor = SpatialProcessor(SpatialTarget()),
 ) : FloatAudioProcessor {
 
     /** The song about to play, as the decoder hands it over: what ReplayGain reads its tags from. */
@@ -44,6 +46,7 @@ internal class DspChain(
         transition.configure(sampleRate, channelCount)
         replayGain.configure(sampleRate, channelCount)
         meter.configure(sampleRate, channelCount)
+        spatial.configure(sampleRate, channelCount)
     }
 
     /**
@@ -62,6 +65,7 @@ internal class DspChain(
         transition.trim(block)
         replayGain.process(block)
         meter.process(block)
+        spatial.process(block)
     }
 
     @Suppress("DEPRECATION")
@@ -70,6 +74,7 @@ internal class DspChain(
         transition.flush()
         replayGain.flush()
         meter.flush()
+        spatial.flush()
     }
 
     override fun reset() {
@@ -77,5 +82,6 @@ internal class DspChain(
         transition.reset()
         replayGain.reset()
         meter.reset()
+        spatial.reset()
     }
 }
