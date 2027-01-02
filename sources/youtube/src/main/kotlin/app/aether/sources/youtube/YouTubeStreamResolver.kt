@@ -82,6 +82,9 @@ class YouTubeStreamResolver(
                 }
             }
         }
+        // Everything left was ruled out by earlier failures: forget those and walk once more,
+        // rather than leave the song unplayable until the app is relaunched.
+        if (refused.remove(videoId) != null) return@withContext resolve(videoId, efficient)
         Outcome.Err(verdict)
     }
 
